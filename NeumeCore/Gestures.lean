@@ -3,10 +3,10 @@ import NeumeCore.PinLifecycle
 /-!
 # NeumeCore.Gestures
 
-手势降级联动模型（Batch 4），严格对照：
-- `apps/neume/lib/neume/operations/split_note.ex`（右子自动补 melisma 续音旗标）
-- `apps/coconut/lib/coconut/edit/operations/merge_notes.ex` & `apps/neume/lib/neume/editor.ex`（`merge_notes/2`：`into` 保留内容、被吸收音符 pin 重定签到 `into`、`moved_pins` 显式报告、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）
-- `apps/coconut/lib/coconut/edit/operations/drag_note_across_tracks.ex` & `apps/neume/lib/neume/multi_track.ex`（`drag_note_across_tracks/7`：跨轨复制内容、清除 melisma 旗标、源 pin 死进墓地不迁移）
+手势降级联动模型（Batch 4），覆盖三类复合手势：
+- 拆分（`splitNote`）：右子自动补 melisma 续音旗标并接续原组；
+- 合并（`mergeNotes`）：`into` 保留自身内容、被吸收音符的 pin 重定签到 `into`、`movedPins` 显式报告、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`；
+- 跨轨拖动（`dragNoteAcrossTracks`）：内容整体复制、清除 melisma 旗标、源 pin 死进墓地不迁移。
 
 全部手势经 `NeumeCore.History` 单一历史边提交，一步 `undo` 精确还原谱面与 pin 状态。
 -/

@@ -1,9 +1,20 @@
 # NeumeCore：可执行的数学内核
 
 这是 Neume 语言无关语义内核的 Lean 4 参考实现。目标是让另一个 Agent **只读 Lean
-源码**即可复现确定性的编辑语义，而不是翻译整个 Equinox，也不要求逐比特复刻 Elixir。
+源码**即可复现确定性的编辑语义，而不是翻译整个宿主工程，也不要求逐比特复刻原实现。
 
-当前已完成 Tamale + Coconut 全层，以及 Neume 领域层 D1–D5、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、D4 Pin 生命周期编排与多轨手势降级联动的纯函数核心与机器检查证明：
+## 从这里开始
+
+| 你是谁 | 去哪 |
+| --- | --- |
+| 第一次来，想 3 分钟看懂 | 本文件 |
+| **AI 编码助手**，要移植或扩展 | [AGENTS.md](AGENTS.md)（阅读拓扑 / 硬不变量 / 移植工作流） |
+| 想知道分层依赖与"改哪里" | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 查术语（patch / pin / melisma / repatch…） | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
+| 想知道它从哪来、模块怎么对应 | [docs/PROVENANCE.md](docs/PROVENANCE.md) |
+| 想读技术长文 | [ARTICLE.md](ARTICLE.md) |
+
+当前已完成 [Tamale](https://hex.pm/packages/tamale) + [Coconut](https://github.com/GES233/EquinoxEditor/tree/master/apps/coconut) 全层，以及 [Neume](https://github.com/GES233/EquinoxEditor/tree/master/apps/neume) 领域层 D1–D5、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、D4 Pin 生命周期编排与多轨手势降级联动的纯函数核心与机器检查证明：
 
 1. **Tamale 时间与身份内核**：`Coord / Warp / Op / Space / Anchor / Transport` 及其一般代数、求值、区间覆盖与永久墓碑/日志良构定理；
 2. **Coconut WarpProvider**：非 ripple `:tick` / 原生 `:frame` 构造器，以及跨坐标系 `tempoWarp` / `tempoShift` / `frameOverTick`（`W_frame = T_new ∘ W_tick ∘ T_old⁻¹`）与原像覆盖界证明；
@@ -46,7 +57,7 @@ lake exe neume_core
 
 任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值。
 
-第一阶段冷启动验收中，新 Agent 只读取 `.lean` 源码，用 Python 标准库独立复现了基础时间内核并运行 113 项自测；主代理另写的 22 个隐藏场景也全部通过。该实验位于忽略的 `tmp/neume_cold`，不是第二份生产实现，也不构成一般语义等价证明。
+第一阶段冷启动验收中，新 Agent 只读取 `.lean` 源码，用 Python 标准库独立复现了基础时间内核并运行 113 项自测；主代理另写的 22 个隐藏场景也全部通过。该实验只在一次性工作目录中进行、未入库，不是第二份生产实现，也不构成一般语义等价证明。
 
 ## 模块与定理总览
 
@@ -166,11 +177,13 @@ lake exe neume_core
 - ID 生成在 `Workspace`/`Command` 层抽象为纯函数 `PatchIdMinter`，底料摘要在 `Resolve` 层抽象为纯函数 `digest : Base → String`；具体编码策略由宿主实现决定。
 - D2 证明既定分窗语义下的重放/缓存等价，不证明分窗与整轨一次性渲染声学等价，也不证明实际 wall-clock 加速。
 - 不包含具体声库 G2P 词典、Pure-FP / ONNX 运行时、Neumu 并发调度与任务取消排队、Oi 图执行、音频 DSP/WAV 编码或持久化字节格式。
-- 检查是 Lean 场景及 Elixir 抽样对照，不直接读取外部 Hex 包未发布的 conformance JSON 文件。
+- 检查是 Lean 场景及上游实现的抽样对照，不直接读取外部包中未发布的 conformance 向量文件。
 
 ## 下一阶段
 
 1. 在 [Main.lean](<Main.lean>) 增加零依赖 JSON conformance vector 导出模式，供跨语言新实现直接消费。
 2. Neumu 并发与任务取消协议另用 TLA+ 描述，不混入这个纯函数包。
 
-文章式论述与施工记录见 [ARTICLE.md](<ARTICLE.md>)。
+文章式论述见 [ARTICLE.md](<ARTICLE.md>)；分层架构、术语正名与起源对照见
+[docs/](docs/)（[ARCHITECTURE](docs/ARCHITECTURE.md) / [GLOSSARY](docs/GLOSSARY.md) /
+[PROVENANCE](docs/PROVENANCE.md)）；给 Agent 的冷启动协议见 [AGENTS.md](<AGENTS.md>)。

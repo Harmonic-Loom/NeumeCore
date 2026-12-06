@@ -4,8 +4,7 @@ import NeumeCore.HistoryLaws
 /-!
 # NeumeCore.HistoryChecks
 
-针对 `NeumeCore.History` 的可执行测试矩阵（镜像并加强 `apps/coconut/test/coconut/edit/history_test.exs`
-与 `apps/coconut/test/coconut/pickle/history_test.exs`）：
+针对 `NeumeCore.History` 的可执行测试矩阵（在上游实现的历史与持久化测试之上加强）：
 - 构造门禁、线性 undo/redo 与边界错误；
 - 写时 ID 铸造（post-resolution command）在 undo/redo 中的精确重放一致性；
 - 分支树与 Vim `g-`/`g+` 全局 seq 传送清扫；

@@ -5,11 +5,11 @@ import NeumeCore.History
 /-!
 # NeumeCore.PinLifecycle
 
-D4：Pin 生命周期编排的纯语义模型，严格对照：
-- `apps/neume/lib/neume/channels.ex`（`describe/1`、`base/4`、`expressible?/4`、`redirect/4`、`ensure_phonology_digest/1`）
-- `apps/neume/lib/neume/pin/lower.ex`（`Lower.lower/3`、`unique_output_pin/4`、later-write-wins）
-- `apps/neume/lib/neume/identity.ex`（`Identity.adjudicate/4` 跳过 `model_output_v1`）
-- `apps/neume/lib/neume/editor.ex`（`checked_probe/1` 三阶段聚合与 lowering 失败补跑裁决、`repatch/2`、`replace_pin/4`）
+D4：Pin 生命周期编排的纯语义模型，覆盖四个协作面：
+- 通道分派（`describe` / `base` / `expressible?` / `redirect` / `ensurePhonologyDigest`）；
+- 降级（`Lower.lower`、`uniqueOutputPin`、非输出 later-write-wins）；
+- 身份裁决（`adjudicate` 跳过 `modelOutputV1`）；
+- 三阶段 `checkedProbe` 聚合（lowering 失败仍补跑裁决）、`repatch` 与 `replacePin`。
 
 本模块只建模纯语义状态机与历史边纪律，不引入进程、worker 或编码格式。
 -/

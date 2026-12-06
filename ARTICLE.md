@@ -76,7 +76,7 @@ Warp 足够小，却包含编辑器内核的典型困难：部分性、复合、
 
 第一阶段还做了一次信息隔离实验：新 Agent 只能读取本目录的 `.lean` 源码，不能读取 README、本文、Elixir 或 Coconut。它用 Python 标准库 `Fraction` 和不可变 dataclass 独立实现了 Warp、Op/Space、三类 Anchor 与 Transport，并运行 113 项自测。主代理随后用未提供给它的 22 个场景验收，全部通过，覆盖错误优先级、原子性、相切点、jump 端点、head adjacency、Relative 投影时机以及 Metric fold/clip。
 
-这不是形式化证明提取，也不证明 Python 与 Lean 在所有输入上相等；它证明的是更具体的工程命题：Lean 源码已经包含另一个 Agent 写出可运行实现所需的核心语义。Python 实验位于忽略的 `tmp/neume_cold`，不是第二份生产实现。
+这不是形式化证明提取，也不证明 Python 与 Lean 在所有输入上相等；它证明的是更具体的工程命题：Lean 源码已经包含另一个 Agent 写出可运行实现所需的核心语义。Python 实验只在一次性工作目录中进行、未入库，不是第二份生产实现。
 
 ## 9. Coconut WarpProvider 与跨坐标系 Tempo 复合
 
