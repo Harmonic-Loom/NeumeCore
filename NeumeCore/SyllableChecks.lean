@@ -3,7 +3,7 @@ import NeumeCore.SyllableLaws
 /-!
 # NeumeCore.SyllableChecks
 
-D1 可执行场景矩阵：与 `Neume.Syllable` 的 Elixir 测试逐类对照，并补上
+D1 可执行场景矩阵：与上游实现的音节测试逐类对照，并补上
 连续序号、删头迁移和嵌套拆分的完整列表等式。
 -/
 

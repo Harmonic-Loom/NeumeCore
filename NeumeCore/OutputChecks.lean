@@ -3,7 +3,7 @@ import NeumeCore.OutputLaws
 /-!
 # NeumeCore.OutputChecks
 
-D5 可执行检查（20 项）：对照 `apps/neume/test/neume/output_pin_test.exs`，
+D5 可执行检查（20 项）：在上游实现的输出 pin 测试之上加强，
 覆盖局部底料投影、预算/点列校验、精确有理数插值、`applyValues`、`merge` 快照隔离与上游否决、
 `OutputPipeline` 级联与下游失败保上游、`OutputEditor` 阻断/过期/降级与双向隔离墙。
 -/

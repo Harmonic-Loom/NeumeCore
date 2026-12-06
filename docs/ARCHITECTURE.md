@@ -1,0 +1,123 @@
+# 架构：十一层语义与它们的依赖方向
+
+NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。每一层只回答一个问题，
+且只允许向下依赖。理解这张图，比读完全部 2 万行更快建立正确的心智模型。
+
+## 分层依赖图
+
+```text
+                         ┌──────────────────────────────┐
+   L6 运行时与手势         │  RuntimeSpec      Gestures    │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L5 干预与输出           │  Pin   PinLifecycle   Output  │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L4 语音学               │  Syllable  Windowing  Refs    │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L3 编辑历史             │ History Track Workspace       │
+                         │ Command  Resolve              │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L2 宿主接口             │  WarpProvider                 │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L1 时间映射             │ Warp  Op  Space  Anchor  Transport │
+                         └───────────────┬──────────────┘
+                                         │
+                         ┌───────────────▼──────────────┐
+   L0 精确时间             │  Coord   Types                │
+                         └──────────────────────────────┘
+```
+
+**铁律：箭头只能向下。** 下层不知道上层的存在；上层的所有概念最终都要能降解为
+"精确有理数 + 有限区间"。
+
+## 每层解决什么问题
+
+### L0 精确时间 —— `Coord.lean`、`Types.lean`
+
+所有坐标是有理数的规范形式。这一层存在的唯一理由是**禁止浮点进入编辑语义**：
+浮点在复合映射后必然漂移，而漂移会让"用户没改任何东西"的编辑产生假冲突。
+
+### L1 时间映射 —— `Warp.lean`、`Op.lean`、`Space.lean`、`Anchor.lean`、`Transport.lean`
+
+- `Warp`：分段严格线性映射，支持点传输、偏复合、形式逆与区间映射（`Ok / Clip / Undefined`）。
+- `Op` / `Space`：六种编辑操作作用在**带永久墓碑的线性版本空间**上。
+- `Anchor`：三类锚的封闭代数——锚是"用户钉住的东西"，必须能在映射下被运输。
+- `Transport`：日志运输，把历史里的操作搬到新坐标系。
+
+### L2 宿主接口 —— `WarpProvider.lean`
+
+`tick` 与 `frame`（采样帧）两套坐标系之间的桥。核心是 `W_frame = T_new ∘ W_tick ∘ T_old⁻¹`
+以及 `tickPreimageBound`：证明所有非负帧锚在逆映射下都能被无裁剪覆盖。
+
+### L3 编辑历史 —— `History.lean`、`Track.lean`、`Workspace.lean`、`Command.lean`、`Resolve.lean`
+
+- `History`：对 `(S, C, exec)` 参数化的**分支**历史树，节点 id 递减做良基递归，不需要 fuel。
+  支持 `g-` / `g+` 游标、周期 checkpoint、`squash` 压缩与 `restore` 持久化往返。
+- `Track` / `Workspace`：轨道聚合与多轨编辑根。写时 `transport`、Tempo Echo、命名空间硬隔离。
+- `Command`：11 种写命令的统一执行入口，全部满足重放幂等。
+- `Resolve`：**引擎无关**的两阶段检查。静态阶段比对 digest，`:probe` 阶段放行给宿主。
+
+这一层是整座建筑的地基：上层的每一次"编辑"最终都表现为这里的一条历史边。
+
+### L4 语音学 —— `Syllable.lean`、`Windowing.lean`、`PhonologyRef.lean`
+
+- `Syllable`：melisma（跨音符音节组）的纯派生。组不是持久对象，只是"显式旗标 + 贴接"的函数。
+- `Windowing`：`RestSplit3Beats` 分窗规则（三拍阈值、前 1 后 2 拍归属、死区）与缓存等价性。
+- `PhonologyRef`：稳定的 `(unit, member, index)` 音素引用，跨编辑存活，失败必须吵闹。
+
+### L5 干预与输出 —— `Pin.lean`、`PinLifecycle.lean`、`Output.lean`
+
+- `Pin`：**身份底料**的数学定义。底料 = 决定"这个干预是否还对得上"的输入事实集合。
+- `PinLifecycle`：挂载、重挂（repatch）、替换、降级（lowering）、probe 三阶段聚合。
+- `Output`：模型输出干预（`model_output_v1`）的局部投影、级联管线与 legacy/v2 隔离墙。
+
+这一层承载了整个范式最贵的一条经验：**pin 底料钉得越多，假冲突越多；钉得越少，错误复用越多。**
+
+### L6 运行时与手势 —— `RuntimeSpec.lean`、`Gestures.lean`
+
+- `RuntimeSpec`：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 solo/mute 路由、`GlobalsGate` 门禁。
+- `Gestures`：跨层复合手势（拆分、合并、跨轨拖动）的降级联动与单边提交。
+
+这一层是**纯值**的：不持有进程、不持有句柄、不做调度。运行态由上层宿主管理。
+
+## 模块三件套
+
+每个语义域都由三个文件构成，职责严格分离：
+
+| 后缀 | 内容 | 谁会读 |
+| --- | --- | --- |
+| `X.lean` | 类型与函数定义 | 所有人（**移植必读**） |
+| `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
+| `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
+
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **425 项**检查。
+
+## 想改什么，改哪里
+
+| 你的需求 | 该动的文件 |
+| --- | --- |
+| 加一种坐标/时间单位 | `Coord.lean`（谨慎：会影响全部上层） |
+| 加一种编辑操作 | `Op.lean` + `Space.lean` + 对应 Laws/Checks |
+| 加一种写命令 | `Command.lean`（记得重放幂等定理） |
+| 改分窗规则 | `Windowing.lean`（会破坏既有缓存键语义） |
+| 加一种 pin schema | `Pin.lean`（descriptor）+ `PinLifecycle.lean`（分派与 lowering） |
+| 加一种手势 | `Gestures.lean`（必须落单条历史边） |
+| 加一种渲染任务状态 | `RuntimeSpec.lean`（纯值状态机，别塞进程） |
+
+## 不该出现的依赖
+
+以下都是设计错误，评审时直接打回：
+
+- 下层 import 上层（例如 `Warp.lean` 里出现 `Pin`）。
+- 在 `Coord` 层引入浮点。
+- 在 `History` 里塞入进程/时间/随机数。
+- 在 `Gestures` 里直接调用某个具体引擎的推理 API。

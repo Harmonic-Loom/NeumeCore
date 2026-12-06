@@ -3,7 +3,7 @@ import NeumeCore.ResolveLaws
 /-!
 # NeumeCore.ResolveChecks
 
-C3 可执行回归测试（镜像 `apps/coconut/test/coconut/resolve_test.exs` 全部核心场景）：
+C3 可执行回归测试（覆盖上游检查实现的全部核心场景）：
 - `R01` 空工作区与空 patch 列表通过检查
 - `R02` 静态 channel 正常裁决与端口折叠
 - `R03` 静态 channel 底料漂移触发 `conflict` 一票否决
