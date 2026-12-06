@@ -1,0 +1,339 @@
+import NeumeCore.History
+import NeumeCore.HistoryLaws
+
+/-!
+# NeumeCore.HistoryChecks
+
+针对 `NeumeCore.History` 的可执行测试矩阵（镜像并加强 `apps/coconut/test/coconut/edit/history_test.exs`
+与 `apps/coconut/test/coconut/pickle/history_test.exs`）：
+- 构造门禁、线性 undo/redo 与边界错误；
+- 写时 ID 铸造（post-resolution command）在 undo/redo 中的精确重放一致性；
+- 分支树与 Vim `g-`/`g+` 全局 seq 传送清扫；
+- 分叉点与周期性 checkpoint 及重放距离 `< checkpointInterval` 验证；
+- version pin 乐观锁（写后过期与 undo 后过期）；
+- 线性 `squash` 与多 frontier 根并发提升 `squash`；
+- `toSnapshot` / `restore` 逐位往返与 8 类畸形快照拦截（含非 `rootSeq` frontier 缺 checkpoint 与环路父链）；
+- 100 步确定性伪随机分叉/回退/压缩压力回路（每步全量校验 §12.3 与 §12.6 不变量）。
+-/
+
+set_option autoImplicit false
+
+namespace NeumeCore.HistoryChecks
+
+open NeumeCore
+open NeumeCore.History
+
+private abbrev ToyState := List String
+
+private inductive ToyCmd where
+  | push (item : Option String)
+  | pop
+  | fail
+  deriving Repr, DecidableEq
+
+private inductive ToyErr where
+  | emptyPop
+  | forcedFail
+  deriving Repr, DecidableEq
+
+/-- 带 ID 铸造（`push none` 解析为 `push (some "mint_<len>")`）的测试执行器，满足 `ReplayConsistent`。 -/
+private def toyExec (s : ToyState) : ToyCmd → Except ToyErr (ToyState × ToyCmd)
+  | .push (some id) => .ok (s ++ [id], .push (some id))
+  | .push none =>
+      let minted := s!"mint_{s.length}"
+      .ok (s ++ [minted], .push (some minted))
+  | .pop =>
+      match s.reverse with
+      | [] => .error .emptyPop
+      | _ :: restRev => .ok (restRev.reverse, .pop)
+  | .fail => .error .forcedFail
+
+private def check {α : Type} [Repr α] [DecidableEq α]
+    (name : String) (actual expected : α) : IO Unit := do
+  if actual = expected then
+    IO.println s!"✓ {name}"
+  else
+    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
+
+private def checkExcept {ε α : Type} [Repr ε] [Repr α] [DecidableEq ε] [DecidableEq α]
+    (name : String) (actual expected : Except ε α) : IO Unit := do
+  let equal := match actual, expected with
+    | .ok a, .ok b => decide (a = b)
+    | .error e, .error f => decide (e = f)
+    | _, _ => false
+  if equal then
+    IO.println s!"✓ {name}"
+  else
+    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
+
+private def unwrapOk {ε α : Type} [Repr ε] (label : String) : Except ε α → IO α
+  | .ok a => pure a
+  | .error e => throw (IO.Error.userError s!"{label}: unexpected error {repr e}")
+
+private def pushItem (h : History ToyState ToyCmd) (id : String) : IO (History ToyState ToyCmd) :=
+  unwrapOk s!"push {id}" (History.run toyExec h (.push (some id)))
+
+private def undoOk (h : History ToyState ToyCmd) : IO (History ToyState ToyCmd) :=
+  unwrapOk "undo" (History.undo toyExec h)
+
+private def redoOk (h : History ToyState ToyCmd) : IO (History ToyState ToyCmd) :=
+  unwrapOk "redo" (History.redo toyExec h)
+
+private def checkReplayBound (label : String) (h : History ToyState ToyCmd) : IO Unit := do
+  for offset in List.range (h.seq + 1 - h.rootSeq) do
+    let k := h.rootSeq + offset
+    match History.replayStepsAt h.nodes k with
+    | some d =>
+        if d ≥ h.checkpointInterval then
+          throw (IO.Error.userError
+            s!"{label}: node {k} replaySteps={d} ≥ interval={h.checkpointInterval}")
+    | none =>
+        throw (IO.Error.userError s!"{label}: node {k} replayStepsAt returned none")
+
+def run : IO Unit := do
+  -- H01: 构造参数门禁
+  checkExcept "H01a newChecked rejects interval=0"
+    (History.newChecked (C := ToyCmd) (E := ToyErr) ([] : ToyState) 0 5)
+    (.error (.invalidCheckpointInterval 0))
+  checkExcept "H01b newChecked rejects maxEdges=0"
+    (History.newChecked (C := ToyCmd) (E := ToyErr) ([] : ToyState) 2 0)
+    (.error (.invalidMaxEdges 0))
+  let h0 : History ToyState ToyCmd := History.new [] 3 10
+  check "H01c initial cursor and present" (History.current h0) ([], 0)
+
+  -- H02: 线性写入 → undo → redo → undo 精确往返与边界错误
+  let h1 ← pushItem h0 "n1"
+  let h2 ← pushItem h1 "n2"
+  let h2u ← undoOk h2
+  let h2ur ← redoOk h2u
+  check "H02a undo→redo bitwise round-trip" h2ur h2
+  let h2root ← undoOk (← undoOk h2ur)
+  check "H02b undo back to root state" h2root.present []
+  checkExcept "H02c undo at root errors"
+    (History.undo toyExec h2root) (.error .nothingToUndo)
+  let h2tip ← redoOk (← redoOk h2root)
+  check "H02d redo back to tip" h2tip.present ["n1", "n2"]
+  checkExcept "H02e redo at tip errors"
+    (History.redo toyExec h2tip) (.error .nothingToRedo)
+
+  -- H03: 写时铸造 ID 在 undo/redo 重放后保持同一已解析命令
+  let hm1 ← unwrapOk "mint push" (History.run toyExec h1 (.push none))
+  check "H03a minted id recorded in present" hm1.present ["n1", "mint_1"]
+  let hmBack ← redoOk (← undoOk hm1)
+  check "H03b undo→redo replays exact minted id" hmBack.present ["n1", "mint_1"]
+
+  -- H04: 分叉树与 Vim g-/g+ 全局 seq 传送清扫（镜像 history_test.exs:86-132）
+  let mut hb : History ToyState ToyCmd := History.new [] 3 50
+  for id in ["n1", "n2", "n3", "n4", "n5"] do
+    hb ← pushItem hb id
+  hb ← undoOk hb
+  hb ← undoOk hb
+  hb ← pushItem hb "n6"
+  hb ← pushItem hb "n7"
+  checkExcept "H04a branch tip cannot redo" (History.redo toyExec hb) (.error .nothingToRedo)
+  check "H04b branch tip state" hb.present ["n1", "n2", "n3", "n6", "n7"]
+  let (hbRoot, trace) ← unwrapOk "full undoSweep"
+    (History.undoSweep toyExec hb (hb.seq - hb.rootSeq))
+  let expectedTrace : List (NodeId × ToyState) :=
+    [ (7, ["n1", "n2", "n3", "n6", "n7"]),
+      (6, ["n1", "n2", "n3", "n6"]),
+      (5, ["n1", "n2", "n3", "n4", "n5"]),
+      (4, ["n1", "n2", "n3", "n4"]),
+      (3, ["n1", "n2", "n3"]),
+      (2, ["n1", "n2"]),
+      (1, ["n1"]),
+      (0, []) ]
+  check "H04c g- sweep teleports across fork in exact seq order" trace expectedTrace
+  check "H04d g- sweep visits nodes.length states" trace.length hb.nodes.length
+  checkExcept "H04e g- sweep stops at root" (History.undo toyExec hbRoot) (.error .nothingToUndo)
+
+  -- H05: 分叉点自动补 checkpoint、周期 checkpoint 与重放距离严格 < interval
+  let mut hf : History ToyState ToyCmd := History.new [] 4 50
+  hf ← pushItem hf "a"
+  hf ← pushItem hf "b"
+  hf ← pushItem hf "c"
+  -- 此时节点 2 无 checkpoint（2 % 4 ≠ 0）；undo 到节点 2 后分叉写入节点 4
+  hf ← undoOk hf
+  hf ← pushItem hf "d"
+  let node2HasCp :=
+    match History.lookupNode hf.nodes 2 with
+    | some n => n.checkpoint.isSome
+    | none => false
+  let node4HasCp :=
+    match History.lookupNode hf.nodes 4 with
+    | some n => n.checkpoint.isSome
+    | none => false
+  check "H05a fork point receives checkpoint" node2HasCp true
+  check "H05b periodic node receives checkpoint" node4HasCp true
+  checkReplayBound "H05c" hf
+  IO.println "✓ H05c replayStepsAt strictly < checkpointInterval for all live nodes"
+
+  -- H06: version pin 乐观锁与执行失败不脏写
+  let stalePin := h1.cursor
+  checkExcept "H06a stale pin rejected after newer write"
+    (History.run toyExec h2 (.push (some "n3")) (some stalePin))
+    (.error (.stalePin stalePin h2.cursor))
+  let pinBeforeUndo := h2.cursor
+  checkExcept "H06b pin from before undo is stale"
+    (History.run toyExec h2u (.push (some "n3")) (some pinBeforeUndo))
+    (.error (.stalePin pinBeforeUndo h2u.cursor))
+  checkExcept "H06c current pin accepted"
+    ((History.run toyExec h2u (.push (some "n3")) (some h2u.cursor)).map (·.present))
+    (.ok ["n1", "n3"])
+  checkExcept "H06d exec failure surfaces execFailed"
+    (History.run toyExec h2 .fail)
+    (.error (.execFailed .forcedFail))
+
+  -- H07: 线性 squash（镜像 history_test.exs:309-327：interval=2, maxEdges=5, 12 writes）
+  let mut hs : History ToyState ToyCmd := History.new [] 2 5
+  for i in List.range 12 do
+    hs ← pushItem hs s!"s{i + 1}"
+  check "H07a linear squash seq and rootSeq" (hs.seq, hs.rootSeq) (12, 8)
+  check "H07b linear squash present length" hs.present.length 12
+  checkExcept "H07c dropped node 0 returns unknownNode"
+    (History.stateAt toyExec hs 0) (.error (.unknownNode 0))
+  let (hsRoot, hsTrace) ← unwrapOk "H07d unwind"
+    (History.undoSweep toyExec hs (hs.seq - hs.rootSeq))
+  check "H07d unwind stops at squash frontier with 8 items"
+    (hsRoot.cursor, hsRoot.present.length, hsTrace.length) (8, 8, 5)
+  checkReplayBound "H07e" hs
+  IO.println "✓ H07e replay bound preserved after linear squash"
+
+  -- H08: 多 frontier 根 squash（分叉臂跨裁剪线，同时产生 2 个以上 frontier 根）
+  -- interval=10, maxEdges=4：
+  -- 0 -> 1(a) -> 2(b) -> 3(c) -> 4(d)
+  -- undo 到 1，分叉出 5(e)；此时 0..5 共 6 个节点 > maxEdges=4 → 触发 squash！
+  -- newBase = 5 - 4 + 1 = 2：
+  --   节点 2 的父节点是 1 < 2 → frontier 根 #1！
+  --   节点 5 的父节点是 1 < 2 → frontier 根 #2！
+  let mut hmf : History ToyState ToyCmd := History.new [] 10 4
+  for id in ["a", "b", "c", "d"] do
+    hmf ← pushItem hmf id
+  -- 当前 seq=4, rootSeq=0；undo 3 次回到 cursor=1
+  hmf ← undoOk (← undoOk (← undoOk hmf))
+  check "H08a positioned at node 1 before fork-squash" (hmf.cursor, hmf.present) (1, ["a"])
+  hmf ← pushItem hmf "e"
+  check "H08b multi-frontier squash window" (hmf.rootSeq, hmf.cursor, hmf.seq) (2, 5, 5)
+  let isPromotedRoot (nodes : NodeMap ToyState ToyCmd) (k : NodeId) (ws : ToyState) : Bool :=
+    match History.lookupNode nodes k with
+    | some n => n.parent == none && n.record == none && n.checkpoint == some ws
+    | none => false
+  check "H08c node 2 promoted to frontier root"
+    (isPromotedRoot hmf.nodes 2 ["a", "b"]) true
+  check "H08d node 5 promoted to frontier root"
+    (isPromotedRoot hmf.nodes 5 ["a", "e"]) true
+  checkExcept "H08e old trunk node 4 still materializes faithfully"
+    (History.stateAt toyExec hmf 4) (.ok ["a", "b", "c", "d"])
+  checkExcept "H08f dropped fork parent 1 is unknownNode"
+    (History.stateAt toyExec hmf 1) (.error (.unknownNode 1))
+
+  -- H09: toSnapshot → restore 逐位往返（含多 frontier 压缩历史）
+  let snap := History.toSnapshot hmf
+  checkExcept "H09a restore multi-frontier snapshot matches bitwise"
+    (History.restore toyExec snap) (.ok hmf)
+  checkExcept "H09b restore branched history matches bitwise"
+    (History.restore toyExec (History.toSnapshot hb)) (.ok hb)
+
+  -- H10: restore 拦截 8 类畸形快照（含非 rootSeq frontier 缺 checkpoint 与环路父链）
+  checkExcept "H10a reject cursor > seq"
+    (History.restore toyExec { snap with cursor := snap.seq + 1 })
+    (.error (.invalidWindow snap.rootSeq (snap.seq + 1) snap.seq))
+  let missingMiddle : NodeMap ToyState ToyCmd :=
+    snap.nodes.filter (fun entry => entry.1 != 3)
+  checkExcept "H10b reject non-dense window"
+    (History.restore toyExec { snap with nodes := missingMiddle })
+    (.error (.nonDenseWindow snap.rootSeq snap.seq))
+  let dropCp (k : NodeId) (nodes : NodeMap ToyState ToyCmd) : NodeMap ToyState ToyCmd :=
+    match History.lookupNode nodes k with
+    | some n => History.putNode nodes k { n with checkpoint := none }
+    | none => nodes
+  checkExcept "H10c reject rootSeq missing checkpoint"
+    (History.restore toyExec { snap with nodes := dropCp snap.rootSeq snap.nodes })
+    (.error (.missingRootCheckpoint snap.rootSeq))
+  checkExcept "H10d reject non-rootSeq frontier root missing checkpoint"
+    (History.restore toyExec { snap with nodes := dropCp 5 snap.nodes })
+    (.error (.missingRootCheckpoint 5))
+  let selfLoop : NodeMap ToyState ToyCmd :=
+    match History.lookupNode snap.nodes 4 with
+    | some n => History.putNode snap.nodes 4 { n with parent := some 4 }
+    | none => snap.nodes
+  checkExcept "H10e reject cyclic parent (parent >= k)"
+    (History.restore toyExec { snap with nodes := selfLoop })
+    (.error (.invalidParent 4 4))
+  let dupNodes : NodeMap ToyState ToyCmd :=
+    match snap.nodes with
+    | hd :: tl => hd :: hd :: tl
+    | [] => []
+  checkExcept "H10f reject duplicate node id"
+    (History.restore toyExec { snap with nodes := dupNodes })
+    (.error (.duplicateNodeId 2))
+  let missingRec : NodeMap ToyState ToyCmd :=
+    match History.lookupNode snap.nodes 4 with
+    | some n => History.putNode snap.nodes 4 { n with record := none }
+    | none => snap.nodes
+  checkExcept "H10g reject non-root missing record"
+    (History.restore toyExec { snap with nodes := missingRec })
+    (.error (.missingEdgeRecord 4))
+  let strayRootRec : NodeMap ToyState ToyCmd :=
+    match History.lookupNode snap.nodes 2 with
+    | some n => History.putNode snap.nodes 2 { n with record := some .pop }
+    | none => snap.nodes
+  checkExcept "H10h reject root carrying stray record"
+    (History.restore toyExec { snap with nodes := strayRootRec })
+    (.error (.invalidRootRecord 2))
+
+  -- H11: 100 步确定性伪随机分叉/回退/压缩压力回路（镜像 history_test.exs §12.6）
+  let mut hStress : History ToyState ToyCmd := History.new [] 3 7
+  let mut seed : Nat := 1234567
+  for step in List.range 100 do
+    seed := (seed * 1103515245 + 12345) % 2147483648
+    let choice := seed % 10
+    if choice < 4 then
+      hStress ← pushItem hStress s!"r{step}"
+    else if choice = 4 then
+      match History.run toyExec hStress (.push none) with
+      | .ok hNext => hStress := hNext
+      | .error e => throw (IO.Error.userError s!"H11 mint failed: {repr e}")
+    else if choice = 5 then
+      match History.run toyExec hStress .pop with
+      | .ok hNext => hStress := hNext
+      | .error (.execFailed .emptyPop) => pure ()
+      | .error e => throw (IO.Error.userError s!"H11 pop failed: {repr e}")
+    else if choice < 8 then
+      match History.undo toyExec hStress with
+      | .ok hNext => hStress := hNext
+      | .error .nothingToUndo => pure ()
+      | .error e => throw (IO.Error.userError s!"H11 undo failed: {repr e}")
+    else
+      match History.redo toyExec hStress with
+      | .ok hNext => hStress := hNext
+      | .error .nothingToRedo => pure ()
+      | .error e => throw (IO.Error.userError s!"H11 redo failed: {repr e}")
+    -- 每步断言：重放等价、节点计数、replaySteps 界、restore 逐位一致
+    match History.stateAt toyExec hStress hStress.cursor with
+    | .ok ws =>
+        if ws != hStress.present then
+          throw (IO.Error.userError s!"H11 step {step}: replay mismatch")
+    | .error e =>
+        throw (IO.Error.userError s!"H11 step {step}: replay error {repr e}")
+    if hStress.nodes.length != hStress.seq - hStress.rootSeq + 1 then
+      throw (IO.Error.userError s!"H11 step {step}: node count mismatch")
+    checkReplayBound s!"H11 step {step}" hStress
+    match History.restore toyExec (History.toSnapshot hStress) with
+    | .ok hRestored =>
+        if hRestored != hStress then
+          throw (IO.Error.userError s!"H11 step {step}: restore mismatch")
+    | .error e =>
+        throw (IO.Error.userError s!"H11 step {step}: restore error {repr e}")
+  -- 终态完整 g- 清扫
+  let mut hTip := hStress
+  while hTip.cursor < hTip.seq do
+    hTip ← redoOk hTip
+  let (hEnd, finalTrace) ← unwrapOk "H11 final sweep"
+    (History.undoSweep toyExec hTip (hTip.seq - hTip.rootSeq))
+  check "H11 100-step random branch/squash stress walk & full sweep"
+    (hEnd.cursor == hTip.rootSeq && finalTrace.length == hTip.nodes.length) true
+
+  IO.println "All 44 NeumeCore History checks passed."
+
+end NeumeCore.HistoryChecks

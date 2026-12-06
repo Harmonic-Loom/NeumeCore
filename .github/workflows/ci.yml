@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+    branches: [develop, main]
+  pull_request:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kernel:
+    name: Lean kernel build + executable checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install elan (toolchain pinned by lean-toolchain)
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+            | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Show toolchain
+        run: |
+          lake --version
+          lean --version
+
+      - name: Build library and executable
+        run: lake build
+
+      - name: Run semantic checks
+        run: lake exe neume_core
+
+  purity:
+    name: Purity gate (no sorry / admit / custom axiom)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Reject sorry / admit
+        run: |
+          set -euo pipefail
+          if grep -rnE --include='*.lean' '(^|[^-A-Za-z0-9_])(sorry|admit)([^-A-Za-z0-9_]|$)' \
+               NeumeCore NeumeCore.lean Main.lean; then
+            echo "::error::Found sorry/admit in the kernel sources."
+            exit 1
+          fi
+          echo "No sorry/admit found."
+
+      - name: Reject custom axiom declarations
+        run: |
+          set -euo pipefail
+          if grep -rnE --include='*.lean' '^[[:space:]]*(private[[:space:]]+)?axiom[[:space:]]' \
+               NeumeCore NeumeCore.lean Main.lean; then
+            echo "::error::Found a custom axiom declaration; the kernel must use only standard Lean axioms."
+            exit 1
+          fi
+          echo "No custom axiom declarations found."
