@@ -1,0 +1,10 @@
+name = "neume_core"
+version = "0.1.0"
+defaultTargets = ["neume_core"]
+
+[[lean_lib]]
+name = "NeumeCore"
+
+[[lean_exe]]
+name = "neume_core"
+root = "Main"

@@ -1,0 +1,23 @@
+#!/bin/sh
+# 拒绝直接推送到受保护分支（develop / main）。
+# 安装方式：pwsh scripts/install-hooks.ps1
+# 说明：GitHub Free + 私有仓库无法启用服务端 branch protection，
+#       该钩子是本地的等效防线。
+
+protected="develop main"
+status=0
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  for b in $protected; do
+    if [ "$remote_ref" = "refs/heads/$b" ]; then
+      echo "" >&2
+      echo "  [x] 拒绝直接推送到 $b" >&2
+      echo "      规范：dev/* 或 fix/* -> PR -> develop -> PR -> main -> tag" >&2
+      echo "      详见 CONTRIBUTING.md" >&2
+      echo "" >&2
+      status=1
+    fi
+  done
+done
+
+exit $status
