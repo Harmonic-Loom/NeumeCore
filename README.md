@@ -13,6 +13,7 @@
 | 查术语（patch / pin / melisma / repatch…） | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 | 想知道它从哪来、模块怎么对应 | [docs/PROVENANCE.md](docs/PROVENANCE.md) |
 | 想读技术长文 | [ARTICLE.md](ARTICLE.md) |
+| 想了解公共协议与不同领域实现 | [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md) |
 
 当前已完成 [Tamale](https://hex.pm/packages/tamale) + [Coconut](https://github.com/GES233/EquinoxEditor/tree/master/apps/coconut) 全层，以及 [Neume](https://github.com/GES233/EquinoxEditor/tree/master/apps/neume) 领域层 D1–D5、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、D4 Pin 生命周期编排与多轨手势降级联动的纯函数核心与机器检查证明：
 
@@ -39,7 +40,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **425 项检查**：
+可执行程序运行 **445 项检查**（原有 425 项 + 公共架构 20 项）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **42 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -54,6 +55,7 @@ lake exe neume_core
 - **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与 `GestureHistory` 检查（`GesturesChecks.lean`）。
+- **20 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示，以及 DAG 失效传播/求值检查（`GenericChecks.lean`）。
 
 任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值。
 
@@ -61,7 +63,20 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **52 个 `.lean` 文件**（约 20,687 行），包含 **385 条公开定理**（含私有辅助引理共 **574 条**）：
+当前共 **61 个 `.lean` 文件**，包含 **405 条公开定理**（含私有辅助引理共 **594 条**）。
+其中公共架构第一阶段新增 20 条定理；原有 SVS 模块仍保留各自的领域前提。
+
+### 公共协议与实例（新增）
+
+- `Generic/Protocol`：独立的状态变化与观测关系、附带精化证明的实现、意图适用性与事实投影；
+  多步执行精化、执行/观测组合、依赖不变性，以及重新绑定不能绕过适用性检查。
+- `Generic/DependencyGraph`：固定有限 DAG 的良基递归失效传播、声明式可达性健全/完备证明、
+  变化集合单调性及未受影响节点的纯计算结果保持。
+- `Instances/ScoreAdapter`：直接复用现有 `scoreRegionV1` 身份；未改写完整 Pin 生命周期。
+- `Instances/BodyModel`：无音符的离散资源约束主体，两种内部表示精化同一协议；这是抽象检验实例，
+  不是生理或声学模型。
+
+设计边界、证明前提和后续迁移见 [公共架构说明](docs/GENERIC_ARCHITECTURE.md)。
 
 ### 1. Tamale 基础内核与定理
 
@@ -168,6 +183,8 @@ lake exe neume_core
 18. Segment ref 的四级查找任一失败都必须返回原 ref；redirect 只按锚定音符当前 membership 重写 unit/member、保留 index，越界时不得猜测替代音素。
 19. Pin base 只包含所属 carrier 的输入事实：score 不受语音学连坐，correspondence 必须覆盖全组事实与 phonology digest；任何 v2 → legacy 降级或 legacy fallback 猜解都必须拒绝，运行身份不得进入结构底料。
 20. 分窗必须守恒并包络音符；固定三拍切分是前后缀局部性的前提，不是“任意 tick 编辑只影响一窗”的无条件承诺。Pure-FP 抽象只保证完整输入与显式噪声下的可重放性，缓存命中正确性还必须满足 `CacheSound`。
+21. 公共实现成功执行必须精化调用方选定的语义关系；重新绑定事实不能绕过意图适用性检查。
+22. DAG 传播标记的是计算失效，不是意图失效。未标记结果复用要求图/计算函数不变、未标记输入相同且无隐藏依赖。
 
 `Piece`、`Warp`、`Space`、`History`、`Workspace` 均不把证明字段揉进运行时数据；原始数据可独立构造/解析，合法性谓词（`Valid`）与定理在外部分离表达。
 
@@ -181,6 +198,7 @@ lake exe neume_core
 
 ## 下一阶段
 
+0. 将公共协议接入现有 PinLifecycle / OutputPipeline，证明原入口行为保持；当前只完成 score 身份适配与独立 DAG 基础，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
 1. 在 [Main.lean](<Main.lean>) 增加零依赖 JSON conformance vector 导出模式，供跨语言新实现直接消费。
 2. Neumu 并发与任务取消协议另用 TLA+ 描述，不混入这个纯函数包。
 

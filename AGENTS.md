@@ -19,8 +19,8 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 ## 1. 30 秒建立信任
 
 ```bash
-lake build            # 158 jobs，0 warning
-lake exe neume_core   # All 425 NeumeCore checks passed
+lake build            # 185 jobs，0 warning
+lake exe neume_core   # All 445 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -45,6 +45,10 @@ lake exe neume_core   # All 425 NeumeCore checks passed
 | **L6 运行时与手势** | `RuntimeSpec.lean`、`Gestures.lean` | 渲染任务有哪些状态？手势失败如何降级且保持可撤销？ |
 
 依赖是**单向**的：L0 → L1 → L2 → … → L6。逆序引用（例如在 `Coord.lean` 里 import `Pin.lean`）视为设计错误。
+
+公共架构扩展位于 `Generic/`，不依赖这套 SVS 分层；`Instances/` 中的实例依赖公共协议，
+不能反向引用。设计与未完成的迁移范围见 [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md)。
+本体状态指被建模的发声主体内部状态，不等同于编辑工程状态。当前主体示例仅为离散资源模型。
 
 ## 3. 硬不变量（移植时必须逐条通过，不允许"工程上更简单"而放弃）
 
@@ -104,7 +108,7 @@ track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 425 个场景，在你的实现上必须全部给出同样结果。**
+判据只有一条：**`*Checks.lean` 里的 445 个场景，在你的实现上必须全部给出同样结果。**
 
 ## 5. 非目标（不要塞进内核）
 
@@ -118,7 +122,7 @@ track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：把 425 条检查抄成目标语言的测试。不要先写实现再补测试。
+1. **先跑通验收**：把 445 条检查抄成目标语言的测试。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。
