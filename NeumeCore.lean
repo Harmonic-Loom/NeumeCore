@@ -1,4 +1,5 @@
 import NeumeCore.Temporal.Coord
+import NeumeCore.Generic.CascadeGraphLaws
 import NeumeCore.Temporal.Types
 import NeumeCore.Temporal.Warp
 import NeumeCore.Temporal.Op

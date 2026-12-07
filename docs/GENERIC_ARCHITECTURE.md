@@ -25,7 +25,7 @@ Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受�
 Instances/BodyModel*.lean             无音符的资源约束主体，两种内部表示
 Instances/ScoreAdapter*.lean          现有 scoreRegionV1 身份检查适配
                   ↑
-Checks/GenericChecks.lean             31 项可执行场景
+Checks/GenericChecks.lean             36 项可执行场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是
@@ -123,7 +123,7 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 | 三拍分窗、空白归属 | 当前渲染策略 | 留在策略实例中 |
 | scoreRegionV1 | 当前 SVS 身份规则 | 已有公共检查适配；仍需接入完整生命周期 |
 | legacy/v2 schema、世代迁移 | 当前格式演进策略 | 保留兼容行为，不进入公共主体协议 |
-| Duration → Pitch → Result | 已接入公共 Cascade 的当前输出实例 | 已证明原入口行为保持；后续接入 DAG |
+| Duration → Pitch → Result | 公共 DAG 上的当前输出实例 | 已证明与 Cascade 及原入口等价；领域策略在 `SVS/OutputPipeline` |
 | 拆分/合并/跨轨拖动 | 当前编辑手势 | 后续复用通用提交/撤销契约，保留领域特有降级 |
 
 ### 第二阶段：已接入真实入口
@@ -146,10 +146,23 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 冻结参考定义位于 `Instances/*Compatibility.lean`，只供证明旧行为，执行入口不调用它们。
 原有身份/可表达性/历史/输出检查全部继续覆盖新的实际执行路径，另增 11 项无 SVS 数据的编排检查。
 
+### 第三阶段：输出级联接入 DAG
+
+`Generic/CascadeGraph` 将两阶段策略映射成固定的 `0 → 1` 图：节点 0 返回准备后的
+`Except Error Packet`，节点 1 消费上游成果并调用接受、恢复与完成策略。
+`cascadeGraph_first` 与 `runCascadeGraph_eq_cascade` 证明节点成果及最终结果与 Cascade 一致，
+包括上游失败和下游恢复。现有 `runPipeline` 已实际调用 DAG 求值器，旧入口的全输入兼容性
+证明继续成立。求值时节点 1 的父结果必为单元素列表，计算函数的其他列表分支不会被该图使用。
+
+SVS 数据与投影位于 `SVS/OutputCore`；时长/音高生产者、通道切换、投影合并与失败恢复策略
+位于 `SVS/OutputPipeline`；`SVS/Output` 保留输出编辑及原统一入口。公共图不依赖这些模块。
+新增 5 项检查覆盖图执行的成功与两类失败，以及失效沿边传播、不会反向传播。
+
 ### 后续边界
 
-两阶段 Cascade 是可复用策略，**尚不是前一阶段 DAG 求值器的实例**。下一步需把输出数据包、
-错误和阶段产物映射到可声明依赖的图，并证明其结果与当前 Cascade 一致。
+当前图只描述两个阶段，Result 是返回值而非独立模型节点。完整 Cascade 策略作为显式输入
+传给两个节点，因此更换策略时不能直接声称上游输入不变；精细的逐阶段输入与缓存键仍待抽离。
+这里的失效检查验证声明图的传播，不是已经实现了宿主编辑事件到变化集合的自动映射。
 候选状态与已验证成果的区分、不同模型的领域适配、动态图、生产执行器与并发协议仍未完成。
 Resolve 的 Workspace 依赖以及旧领域枚举也未在本阶段改动。
 
@@ -161,6 +174,7 @@ lake exe neume_core
 ```
 
 第一阶段新增 20 条公开定理和 20 项检查；第二阶段公开定理净增 19 条，检查新增 11 项。
-当前工程为 424 条公开定理，全部检查合计 456 项。
+第三阶段新增 2 条公开定理和 5 项检查。
+当前工程为 426 条公开定理，全部检查合计 461 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

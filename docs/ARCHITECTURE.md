@@ -55,7 +55,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 `Generic/Protocol` 与 `Generic/DependencyGraph` 是独立于上述领域层的公共协议与依赖计算基础，
 不导入音符、音素或工作区。`Instances/ScoreAdapter` 桥接现有 score 身份；
 `Instances/BodyModel` 用两种无音符的状态表示检验协议。实例依赖公共层，公共层不依赖实例。
-现有 checkedProbe、批量重签计划和输出两阶段级联已复用公共编排并证明行为保持；领域规则仍保留，输出级联尚未接入 DAG 求值器。完整边界见
+现有 checkedProbe、批量重签计划和输出两阶段级联已复用公共编排并证明行为保持；输出级联已接入固定 DAG 求值器，领域恢复策略位于 `SVS/OutputPipeline`。完整边界见
 [GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md)。
 
 ## 每层解决什么问题
@@ -118,7 +118,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
 | `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
 
-`Main.lean` 汇总所有 `run` 入口，一次跑完 **456 项**检查（其中 31 项为公共架构场景）。
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **461 项**检查（其中 36 项为公共架构场景）。
 
 ## 想改什么，改哪里
 

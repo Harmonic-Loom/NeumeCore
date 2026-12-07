@@ -4,6 +4,7 @@ import NeumeCore.Generic.DependencyGraphLaws
 import NeumeCore.Generic.CheckPipelineLaws
 import NeumeCore.Generic.RepatchLaws
 import NeumeCore.Generic.CascadeLaws
+import NeumeCore.Generic.CascadeGraphLaws
 
 set_option autoImplicit false
 
@@ -169,6 +170,21 @@ def run : IO Unit := do
     (some (3, ["failed"]))
   assertEqual "GA31 cascade upstream failure does not manufacture a result"
     (runCascade { cascade with first := fun _ => .error "first" }).toOption none
-  IO.println "All 31 NeumeCore Generic checks passed."
+  assertEqual "GA32 graph consumes prepared upstream result"
+    (runCascadeGraph cascade).toOption (some (6, []))
+  assertEqual "GA33 graph downstream failure preserves upstream work"
+    (runCascadeGraph { cascade with second := fun _ => .error "failed" }).toOption
+    (some (3, ["failed"]))
+  assertEqual "GA34 graph upstream failure retains original error"
+    (match runCascadeGraph { cascade with first := fun _ => .error "first" } with
+      | .error err => err
+      | .ok _ => "unexpected success") "first"
+  assertEqual "GA35 graph upstream invalidation reaches both stages"
+    ((List.finRange cascadeGraph.size).map (affected cascadeGraph (fun n => n.val == 0)))
+    [true, true]
+  assertEqual "GA36 graph downstream invalidation preserves upstream"
+    ((List.finRange cascadeGraph.size).map (affected cascadeGraph (fun n => n.val == 1)))
+    [false, true]
+  IO.println "All 36 NeumeCore Generic checks passed."
 
 end NeumeCore.GenericChecks

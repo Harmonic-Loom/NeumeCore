@@ -1,4 +1,5 @@
 import NeumeCore.SVS.Output
+import NeumeCore.Generic.CascadeGraphLaws
 
 /-! 冻结迁移前输出级联，用于全输入行为保持证明。 -/
 set_option autoImplicit false
@@ -35,7 +36,9 @@ theorem runPipeline_eq_reference (digest : OutputBase → String) (producer : Ou
     (durationPins pitchPins : List (ElemId × OutputPin)) :
     runPipeline digest producer durationPins pitchPins =
       runPipelineReference digest producer durationPins pitchPins := by
-  unfold runPipeline Generic.runCascade outputCascade runPipelineReference
+  unfold runPipeline
+  rw [Generic.runCascadeGraph_eq_cascade]
+  unfold Generic.runCascade outputCascade runPipelineReference
   dsimp only
   cases producer.runDuration with
   | error err => rfl
