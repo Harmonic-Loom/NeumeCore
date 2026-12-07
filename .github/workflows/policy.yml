@@ -1,0 +1,57 @@
+name: Policy
+
+# GitHub 原生 ruleset 表达不了的组织策略，用这里补位：
+#   1. main 只接受来自 develop 的 PR（ruleset 只能限制"必须有 PR"，不能限制来源分支）
+#   2. tag 格式必须符合 vMAJOR.MINOR.PATCH[-label]
+#   3. tag 只能打在 main 上的提交
+#
+# 这些检查在私有仓库同样生效。转公开并启用 ruleset 后，可以把
+# "Branch policy" 加进 required_status_checks，从而获得服务端强制。
+
+on:
+  pull_request:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  policy:
+    name: Branch policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Release PR must come from develop
+        if: github.event_name == 'pull_request' && github.base_ref == 'main'
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [ "$HEAD_REF" != "develop" ]; then
+            echo "::error::main 只接受来自 develop 的 PR；当前 head 是 '$HEAD_REF'"
+            exit 1
+          fi
+          echo "OK: develop -> main"
+
+      - name: Tag format must be vMAJOR.MINOR.PATCH[-label]
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          if ! printf '%s' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+)?$'; then
+            echo "::error::tag 格式必须是 vMAJOR.MINOR.PATCH[-label]，实际为 '$tag'"
+            exit 1
+          fi
+          echo "OK: $tag"
+
+      - name: Tag must point at a commit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::tag 只能打在 main 上的提交（$GITHUB_SHA 不在 main 历史里）"
+            exit 1
+          fi
+          echo "OK: tag 位于 main 历史"

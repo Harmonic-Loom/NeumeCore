@@ -14,7 +14,7 @@
 - [ ] `lake build` 通过且无新增 warning
 - [ ] `lake exe neume_core` 全绿，检查条数已同步更新到 `README.md`
 - [ ] 无 `sorry` / `admit` / 自定义 `axiom`
-- [ ] 若语义有变：`README.md` 的不变量清单与 `ARTICLE.md` 的统计数字已同步
+- [ ] 若语义有变：`README.md` 的不变量清单与 `docs/ARTICLE.md` 的统计数字已同步
 
 ## 破坏性变更
 

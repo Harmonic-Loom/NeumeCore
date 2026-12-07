@@ -1,17 +1,18 @@
 import NeumeCore
-import NeumeCore.TemporalChecks
-import NeumeCore.WarpProviderChecks
-import NeumeCore.HistoryChecks
-import NeumeCore.WorkspaceChecks
-import NeumeCore.ResolveChecks
-import NeumeCore.SyllableChecks
-import NeumeCore.PhonologyRefChecks
-import NeumeCore.PinChecks
-import NeumeCore.PinLifecycleChecks
-import NeumeCore.OutputChecks
-import NeumeCore.WindowingChecks
-import NeumeCore.RuntimeSpecChecks
-import NeumeCore.GesturesChecks
+import NeumeCore.Checks.TemporalChecks
+import NeumeCore.Checks.WarpProviderChecks
+import NeumeCore.Checks.HistoryChecks
+import NeumeCore.Checks.WorkspaceChecks
+import NeumeCore.Checks.ResolveChecks
+import NeumeCore.Checks.SyllableChecks
+import NeumeCore.Checks.PhonologyRefChecks
+import NeumeCore.Checks.PinChecks
+import NeumeCore.Checks.PinLifecycleChecks
+import NeumeCore.Checks.OutputChecks
+import NeumeCore.Checks.WindowingChecks
+import NeumeCore.Checks.RuntimeSpecChecks
+import NeumeCore.Checks.GesturesChecks
+import NeumeCore.Checks.GenericChecks
 
 open NeumeCore
 
@@ -143,4 +144,5 @@ def main : IO Unit := do
   NeumeCore.WindowingChecks.run
   NeumeCore.RuntimeSpecChecks.run
   NeumeCore.GesturesChecks.run
-  IO.println "All 425 NeumeCore checks passed."
+  NeumeCore.GenericChecks.run
+  IO.println "All 468 NeumeCore checks passed."
