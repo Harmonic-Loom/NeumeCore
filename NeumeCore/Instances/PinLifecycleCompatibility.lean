@@ -1,4 +1,4 @@
-import NeumeCore.PinLifecycle
+import NeumeCore.SVS.PinLifecycle
 import NeumeCore.Generic.CheckPipelineLaws
 import NeumeCore.Generic.RepatchLaws
 

@@ -50,6 +50,12 @@ lake exe neume_core   # All 456 NeumeCore checks passed
 不能反向引用。设计与未完成的迁移范围见 [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md)。
 本体状态指被建模的发声主体内部状态，不等同于编辑工程状态。当前主体示例仅为离散资源模型。
 
+源码位置：L0–L1 在 `NeumeCore/Temporal/`，L2–L3 在 `NeumeCore/Editing/`，
+L4–L6 在 `NeumeCore/SVS/`；定义与证明同目录，模块检查集中在 `NeumeCore/Checks/`。
+基础坐标与 Warp 检查仍在根目录 `Main.lean`。公共契约与编排见 `NeumeCore/Generic/`，
+适配实例与兼容性证明见 `NeumeCore/Instances/`。声明命名空间不变，子模块 import 使用新目录路径；
+顶层 `import NeumeCore` 不变。
+
 ## 3. 硬不变量（移植时必须逐条通过，不允许"工程上更简单"而放弃）
 
 ### H1 精确坐标，绝不漂移

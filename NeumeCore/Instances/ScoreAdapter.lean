@@ -1,5 +1,5 @@
 import NeumeCore.Generic.ProtocolLaws
-import NeumeCore.Pin
+import NeumeCore.SVS.Pin
 
 /-!
 # 现有 SVS score-region 身份的适配

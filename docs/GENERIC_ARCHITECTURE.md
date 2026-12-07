@@ -25,7 +25,7 @@ Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受�
 Instances/BodyModel*.lean             无音符的资源约束主体，两种内部表示
 Instances/ScoreAdapter*.lean          现有 scoreRegionV1 身份检查适配
                   ↑
-GenericChecks.lean                   31 项可执行场景
+Checks/GenericChecks.lean             31 项可执行场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是

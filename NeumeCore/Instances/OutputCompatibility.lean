@@ -1,4 +1,4 @@
-import NeumeCore.Output
+import NeumeCore.SVS.Output
 
 /-! 冻结迁移前输出级联，用于全输入行为保持证明。 -/
 set_option autoImplicit false

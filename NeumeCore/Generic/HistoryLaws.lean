@@ -1,4 +1,4 @@
-import NeumeCore.HistoryLaws
+import NeumeCore.Editing.HistoryLaws
 
 /-! 泛型编辑历史提交性质。一步撤销恢复提交前状态要求提交前游标位于全局末端。 -/
 

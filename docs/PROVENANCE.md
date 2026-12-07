@@ -30,7 +30,7 @@ NeumeCore 最初是一个更大工程内部的验证物：那是一个真实的�
 
 | 上游（Elixir） | 本仓库 | 说明 |
 | --- | --- | --- |
-| `Tamale.Coord` / `Tamale.Warp` / `Tamale.Space` | `NeumeCore/Coord.lean`、`Warp.lean`、`Space.lean` | 精确时间与版本空间 |
+| `Tamale.Coord` / `Tamale.Warp` / `Tamale.Space` | `NeumeCore/Temporal/Coord.lean`、`Warp.lean`、`Space.lean` | 精确时间与版本空间 |
 | `Tamale.Anchor` / `Tamale.Transport` | `Anchor.lean`、`Transport.lean` | 锚代数与日志运输 |
 | `Coconut.Edit.WarpProvider` | `WarpProvider.lean` | `tick ↔ frame` 宿主接口 |
 | `Coconut.Edit.History`、`Coconut.Pickle.History` | `History.lean` | 分支历史树与持久化快照 |

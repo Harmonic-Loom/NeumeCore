@@ -3,6 +3,17 @@
 NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。每一层只回答一个问题，
 且只允许向下依赖。理解这张图，比读完全部 2 万行更快建立正确的心智模型。
 
+## 源码位置
+
+`NeumeCore/Temporal/` 对应 L0–L1，`NeumeCore/Editing/` 对应 L2–L3，
+`NeumeCore/SVS/` 对应 L4–L6。各层定义及其 `*Laws.lean` 证明放在一起；
+`*Checks.lean` 集中在 `NeumeCore/Checks/`，基础坐标与 Warp 检查仍在 `Main.lean`。
+公共协议与编排位于 `NeumeCore/Generic/`，具体实现和兼容性证明位于 `NeumeCore/Instances/`。
+这些目录用于按职责导航，不改变下述依赖约束。
+
+声明命名空间不随目录迁移改变；统一入口仍是 `import NeumeCore`。
+直接导入子模块需使用新路径，例如 `import NeumeCore.Editing.History`。
+
 ## 分层依赖图
 
 ```text
