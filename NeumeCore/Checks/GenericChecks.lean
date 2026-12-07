@@ -5,6 +5,7 @@ import NeumeCore.Generic.CheckPipelineLaws
 import NeumeCore.Generic.RepatchLaws
 import NeumeCore.Generic.CascadeLaws
 import NeumeCore.Generic.CascadeGraphLaws
+import NeumeCore.Instances.ComputationExamples
 
 set_option autoImplicit false
 
@@ -185,6 +186,35 @@ def run : IO Unit := do
   assertEqual "GA36 graph downstream invalidation preserves upstream"
     ((List.finRange cascadeGraph.size).map (affected cascadeGraph (fun n => n.val == 1)))
     [false, true]
-  IO.println "All 36 NeumeCore Generic checks passed."
+  let bodyNext : BodyModel.ExplicitState := { explicit with body := ⟨10, 9⟩ }
+  let bodyFlags := fun before after => (List.finRange ComputationExamples.graph.size).map
+    (affected ComputationExamples.graph (ComputationExamples.bodyView.changed before after))
+  assertEqual "GA37 drive facts propagate while capacity computation stays valid"
+    (bodyFlags explicit bodyNext) [true, true, false]
+  assertEqual "GA38 computed result changes while bound intent remains accepted"
+    (ComputationExamples.bodyView.run explicit ⟨1, by decide⟩,
+      ComputationExamples.bodyView.run bodyNext ⟨1, by decide⟩,
+      check BodyModel.dependencies bodyNext.body bodyBound) (2, 9, .accepted)
+  assertEqual "GA39 annotation edit changes no computational facts"
+    (bodyFlags explicit { explicit with annotation := "edited" }) [false, false, false]
+  let lessCapacity : BodyModel.ExplicitState := { explicit with body := ⟨6, 2⟩ }
+  assertEqual "GA40 binding conflicts without invalidating drive computation"
+    (bodyFlags explicit lessCapacity, check BodyModel.dependencies lessCapacity.body bodyBound)
+    ([false, false, true], .baseChanged)
+  let scoreNext : ScoreAdapter.State := { score with note := { score.note with pitch := 72 } }
+  assertEqual "GA41 score pitch computation changes without invalidating score identity"
+    ((List.finRange ComputationExamples.graph.size).map
+      (affected ComputationExamples.graph (ComputationExamples.scoreView.changed score scoreNext)),
+      check ScoreAdapter.dependencies scoreNext bound) ([true, true, false], .accepted)
+  let moved : ScoreAdapter.State := { score with track := "other" }
+  assertEqual "GA42 identity conflict does not invalidate unrelated computations"
+    ((List.finRange ComputationExamples.graph.size).map
+      (affected ComputationExamples.graph (ComputationExamples.scoreView.changed score moved)),
+      check ScoreAdapter.dependencies moved bound) ([false, false, false], .baseChanged)
+  assertEqual "GA43 host computation reads the declared facts and parent results"
+    ((List.finRange ComputationExamples.graph.size).map
+      (evaluate ComputationExamples.graph (fun _ => bodyNext) ComputationExamples.bodyHost))
+    [9, 9, 10]
+  IO.println "All 43 NeumeCore Generic checks passed."
 
 end NeumeCore.GenericChecks
