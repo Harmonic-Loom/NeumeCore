@@ -1,8 +1,8 @@
 # 公共语义契约与实现精化
 
 本分支开始将公共编辑契约与现有 SVS 策略分开。第一阶段采用增量方式：新增公共层和
-适配实例，保留原有模块、API、行为与 425 项检查，新增 20 项检查。
-这不是整个 Neume 生命周期已经完成泛化的声明。
+适配实例，保留原有模块、API、行为与 425 项检查。第二阶段已接入检查、批量重签与输出级联的
+通用编排，并保留全输入行为等价证明。领域负载、身份推导和声学语义没有因此自动泛化。
 
 ## 1. 三种状态不能混用
 
@@ -25,7 +25,7 @@ Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受�
 Instances/BodyModel*.lean             无音符的资源约束主体，两种内部表示
 Instances/ScoreAdapter*.lean          现有 scoreRegionV1 身份检查适配
                   ↑
-GenericChecks.lean                   20 项可执行场景
+GenericChecks.lean                   31 项可执行场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是
@@ -97,7 +97,8 @@ GenericChecks.lean                   20 项可执行场景
 实例证明歌词、音高和绝对位置修改不改变检查结果；换轨或换音符身份必须报告冲突。
 
 它覆盖的是 **score-region 身份**，不是完整音高负载的可表达性，也不覆盖其他 schema、
-phonology probe、repatch、replacePin 或 OutputPipeline。原有生命周期仍沿旧入口运行。
+phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这些入口的编排另行适配，
+不把 score 身份适用性推广为所有负载的可表达性。
 
 ### 简化的发声主体资源模型
 
@@ -122,11 +123,35 @@ phonology probe、repatch、replacePin 或 OutputPipeline。原有生命周期�
 | 三拍分窗、空白归属 | 当前渲染策略 | 留在策略实例中 |
 | scoreRegionV1 | 当前 SVS 身份规则 | 已有公共检查适配；仍需接入完整生命周期 |
 | legacy/v2 schema、世代迁移 | 当前格式演进策略 | 保留兼容行为，不进入公共主体协议 |
-| Duration → Pitch → Result | 当前输出管线 | 将来作为 DAG 的一个实例，并证明原入口行为保持 |
+| Duration → Pitch → Result | 已接入公共 Cascade 的当前输出实例 | 已证明原入口行为保持；后续接入 DAG |
 | 拆分/合并/跨轨拖动 | 当前编辑手势 | 后续复用通用提交/撤销契约，保留领域特有降级 |
 
-下一阶段重点是现有生命周期与公共协议的行为保持桥接，而不是继续增加未使用的接口。
-候选状态与已验证成果的管理、通用重签/降级、动态图以及生产执行器仍未完成。
+### 第二阶段：已接入真实入口
+
+- `Generic/CheckPipeline` 抽出一项明确的分阶段策略。`checkedProbeStages` 提供 SVS 回调，
+  原 `checkedProbe` 入口执行公共算法；`checkedProbe_eq_reference` 对全部输入证明其等于冻结的
+  旧定义。`checkedProbe_passed_iff_clean` 直接由公共成功条件推出，替代原来大段逐分支证明。
+- 静态失败收集全部静态问题后阻断；解析失败保持原先的单问题返回；降低失败仍补充身份问题；
+  降低成功才合并现场与身份问题。不能把这个分阶段策略误写成 Resolve 的全流程不短路契约。
+- `Generic/Repatch` 提供逐项尝试、完整报告与删除/挂载计划。现有 `planRepatch` 接入它，
+  `planRepatch_eq_reference` 证明与原 `planRepatchAux` 一致。全降级不产生编辑直接复用公共定理。
+  schema、重定向、世代和底料计算仍由 `planRepatchOne` 等领域回调负责。
+- `Generic/HistoryLaws` 将原 pin 专用的单边提交/一步撤销证明推广到任意满足重放契约的执行器。
+  `runRepatch` 与 `replacePin` 复用它。必须保留 `cursor = seq` 和 `maxEdges ≥ 2` 前提：
+  当前 History 的 undo 沿全局序号导航，分叉提交后不能无条件声称一步返回分叉起点。
+- `Generic/Cascade` 抽出两阶段级联；`outputCascade` 提供现有 SVS 恢复与合并策略，
+  `runPipeline_eq_reference` 证明现有入口的所有成功和失败分支保持。公共保留定理明确要求
+  恢复与最终处理保持所观察的成果，不擅自假定任意模型阶段可独立保留。
+
+冻结参考定义位于 `Instances/*Compatibility.lean`，只供证明旧行为，执行入口不调用它们。
+原有身份/可表达性/历史/输出检查全部继续覆盖新的实际执行路径，另增 11 项无 SVS 数据的编排检查。
+
+### 后续边界
+
+两阶段 Cascade 是可复用策略，**尚不是前一阶段 DAG 求值器的实例**。下一步需把输出数据包、
+错误和阶段产物映射到可声明依赖的图，并证明其结果与当前 Cascade 一致。
+候选状态与已验证成果的区分、不同模型的领域适配、动态图、生产执行器与并发协议仍未完成。
+Resolve 的 Workspace 依赖以及旧领域枚举也未在本阶段改动。
 
 ## 8. 验收
 
@@ -135,6 +160,7 @@ lake build
 lake exe neume_core
 ```
 
-第一阶段新增 20 条公开定理和 20 项检查，全部检查合计 445 项。
+第一阶段新增 20 条公开定理和 20 项检查；第二阶段公开定理净增 19 条，检查新增 11 项。
+当前工程为 424 条公开定理，全部检查合计 456 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

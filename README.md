@@ -40,7 +40,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **445 项检查**（原有 425 项 + 公共架构 20 项）：
+可执行程序运行 **456 项检查**（原有 425 项 + 公共架构 31 项）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **42 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -55,7 +55,7 @@ lake exe neume_core
 - **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与 `GestureHistory` 检查（`GesturesChecks.lean`）。
-- **20 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示，以及 DAG 失效传播/求值检查（`GenericChecks.lean`）。
+- **31 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示，以及 DAG 失效传播/求值检查（`GenericChecks.lean`）。
 
 任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值。
 
@@ -63,8 +63,8 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **61 个 `.lean` 文件**，包含 **405 条公开定理**（含私有辅助引理共 **594 条**）。
-其中公共架构第一阶段新增 20 条定理；原有 SVS 模块仍保留各自的领域前提。
+当前共 **70 个 `.lean` 文件**，包含 **424 条公开定理**（含私有辅助引理共 **611 条**）。
+公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 
 ### 公共协议与实例（新增）
 
@@ -75,6 +75,9 @@ lake exe neume_core
 - `Instances/ScoreAdapter`：直接复用现有 `scoreRegionV1` 身份；未改写完整 Pin 生命周期。
 - `Instances/BodyModel`：无音符的离散资源约束主体，两种内部表示精化同一协议；这是抽象检验实例，
   不是生理或声学模型。
+- `Generic/CheckPipeline`、`Repatch`、`Cascade`：现有检查、批量重签和两阶段输出的公共编排；
+  `Instances/*Compatibility` 冻结旧定义并证明新入口行为一致。`Generic/HistoryLaws` 提供
+  可复用的单边提交/一步撤销定理，保留末端游标和历史容量前提。
 
 设计边界、证明前提和后续迁移见 [公共架构说明](docs/GENERIC_ARCHITECTURE.md)。
 
@@ -198,7 +201,7 @@ lake exe neume_core
 
 ## 下一阶段
 
-0. 将公共协议接入现有 PinLifecycle / OutputPipeline，证明原入口行为保持；当前只完成 score 身份适配与独立 DAG 基础，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
+0. 将现有输出级联映射为 DAG 实例，并区分候选与已验证产物；检查、重签及两阶段级联的公共编排已接入真实入口并证明行为保持，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
 1. 在 [Main.lean](<Main.lean>) 增加零依赖 JSON conformance vector 导出模式，供跨语言新实现直接消费。
 2. Neumu 并发与任务取消协议另用 TLA+ 描述，不混入这个纯函数包。
 

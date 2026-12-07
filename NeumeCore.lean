@@ -36,6 +36,7 @@ import NeumeCore.RuntimeSpecLaws
 import NeumeCore.Gestures
 import NeumeCore.GesturesLaws
 import NeumeCore.Generic.ProtocolLaws
+import NeumeCore.Generic.CascadeLaws
 import NeumeCore.Generic.DependencyGraphLaws
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws

@@ -1,4 +1,5 @@
 import NeumeCore.Pin
+import NeumeCore.Generic.Cascade
 
 /-!
 # NeumeCore.Output
@@ -414,32 +415,25 @@ structure OutputProducer where
 2. 将合并后的 duration packet 传入 `runPitch`；
 3. 若 `runPitch` 失败，不抹掉已取得的 `duration` 投影，置 `channel := .pitch`、`values := .pitch []`、
    `available := false` 并追加 `kind := .model` 条目，再执行 pitch 阶段 `merge`（投影表为空）。 -/
+def outputCascade (digest : OutputBase → String) (producer : OutputProducer)
+    (durationPins pitchPins : List (ElemId × OutputPin)) : Generic.Cascade OutputPacket String where
+  first _ := producer.runDuration
+  prepare packet := merge digest packet durationPins
+  second := producer.runPitch
+  accept afterDur packet := { packet with channel := .pitch, projections := afterDur.projections }
+  recover afterDur reason :=
+    { afterDur with
+      channel := .pitch
+      values := .pitch []
+      entries := afterDur.entries ++
+        [{ kind := .model, channel := .pitch, patchId := none, noteId := none,
+           reason := .modelFailed reason }]
+      available := false }
+  finish packet := merge digest packet pitchPins
+
 def runPipeline (digest : OutputBase → String) (producer : OutputProducer)
     (durationPins pitchPins : List (ElemId × OutputPin)) : Except String OutputPacket :=
-  match producer.runDuration with
-  | .error reason => .error reason
-  | .ok durPacket =>
-      let afterDur := merge digest durPacket durationPins
-      let pitchPacket :=
-        match producer.runPitch afterDur with
-        | .ok p =>
-            -- 保留上游已记录的 duration 投影与条目，同时推进到 pitch 阶段。
-            { p with
-              channel := .pitch
-              projections := afterDur.projections }
-        | .error reason =>
-            let entry : OutputEntry :=
-              { kind := .model
-                channel := .pitch
-                patchId := none
-                noteId := none
-                reason := .modelFailed reason }
-            { afterDur with
-              channel := .pitch
-              values := .pitch []
-              entries := afterDur.entries ++ [entry]
-              available := false }
-      .ok (merge digest pitchPacket pitchPins)
+  Generic.runCascade (outputCascade digest producer durationPins pitchPins)
 
 -- ============================================================
 -- 7. `Neume.Output.split` / `pins?`：与 legacy/v2 轨道分流

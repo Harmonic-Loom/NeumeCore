@@ -1,6 +1,9 @@
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws
 import NeumeCore.Generic.DependencyGraphLaws
+import NeumeCore.Generic.CheckPipelineLaws
+import NeumeCore.Generic.RepatchLaws
+import NeumeCore.Generic.CascadeLaws
 
 set_option autoImplicit false
 
@@ -121,6 +124,51 @@ def run : IO Unit := do
   assertEqual "GA20 graph evaluation retains an unaffected component"
     (totals (fun n => n.val + 1), totals (fun n => if n.val = 0 then 10 else n.val + 1))
     ([1, 3, 4, 11, 5], [10, 12, 13, 29, 5])
-  IO.println "All 20 NeumeCore Generic checks passed."
+  let stages : CheckPipeline Nat Nat String String :=
+    { staticIssues := fun _ => []
+      resolve := fun _ => .ok 3
+      lower := fun n => .ok (n + 1)
+      lowerIssue := fun err => "lower:" ++ err
+      identityIssues := fun _ => []
+      modelIssues := fun _ => [] }
+  assertEqual "GA21 non-SVS check pipeline accepts clean stages"
+    (runCheckPipeline stages) (.passed 4)
+  assertEqual "GA22 static gate keeps every static issue and blocks later stages"
+    (runCheckPipeline { stages with staticIssues := fun _ => ["s1", "s2"], resolve := fun _ => .error "resolve", identityIssues := fun _ => ["identity"] })
+    (.failed ["s1", "s2"])
+  assertEqual "GA23 resolution failure preserves existing stage precedence"
+    (runCheckPipeline { stages with resolve := fun _ => .error "resolve", identityIssues := fun _ => ["identity"] }) (.failed ["resolve"])
+  assertEqual "GA24 lowering failure still collects all identity issues"
+    (runCheckPipeline { stages with lower := fun _ => .error "bad", identityIssues := fun _ => ["i1", "i2"], modelIssues := fun _ => ["model"] })
+    (.failed ["lower:bad", "i1", "i2"] : PipelineOutcome Nat String)
+  assertEqual "GA25 final report preserves model and identity order including duplicates"
+    (runCheckPipeline { stages with modelIssues := fun _ => ["m", "m"], identityIssues := fun _ => ["i1", "i2"] }) (.failed ["m", "m", "i1", "i2"])
+  let policy : RepatchPolicy Nat Nat Nat Nat (Nat × Bool) String :=
+    { attempt := fun n => if n = 0 then .error "zero" else .ok (n + 10)
+      discard := id
+      attachment := id
+      succeeded := fun n _ => (n, true)
+      degraded := fun n _ => (n, false) }
+  assertEqual "GA26 mixed replacement plans continue after a failed item"
+    (planReplacements policy [2, 0, 3]) ⟨[2, 3], [12, 13], [(2, true), (0, false), (3, true)]⟩
+  assertEqual "GA27 all degraded retains reports but produces no edits"
+    (planReplacements policy [0, 0]) ⟨[], [], [(0, false), (0, false)]⟩
+  assertEqual "GA28 batch replacement preserves survivor order"
+    (replaceItems id [1, 2, 3, 2, 4] [2] [9, 8]) [1, 3, 4, 9, 8]
+  let cascade : Cascade (Nat × List String) String :=
+    { first := fun _ => .ok (2, [])
+      prepare := fun p => (p.1 + 1, p.2)
+      second := fun p => .ok (p.1 * 2, p.2)
+      accept := fun _ result => result
+      recover := fun p err => (p.1, p.2 ++ [err])
+      finish := id }
+  assertEqual "GA29 cascade second stage consumes prepared first result"
+    (runCascade cascade).toOption (some (6, []))
+  assertEqual "GA30 cascade downstream failure preserves prepared upstream work"
+    (runCascade { cascade with second := fun _ => .error "failed" }).toOption
+    (some (3, ["failed"]))
+  assertEqual "GA31 cascade upstream failure does not manufacture a result"
+    (runCascade { cascade with first := fun _ => .error "first" }).toOption none
+  IO.println "All 31 NeumeCore Generic checks passed."
 
 end NeumeCore.GenericChecks

@@ -1,6 +1,8 @@
 import NeumeCore.Pin
 import NeumeCore.Output
 import NeumeCore.History
+import NeumeCore.Generic.CheckPipeline
+import NeumeCore.Generic.Repatch
 
 /-!
 # NeumeCore.PinLifecycle
@@ -603,11 +605,11 @@ inductive CheckOutcome where
    并将 `.pin` 与 `.probe` 冲突在同一界面聚合；
 3. Stage 3（模型 probe + `Identity.adjudicate`）：两者全空方可通过。
 -/
-def checkedProbe (digest : PinBase → String) (caps : RuntimeCapabilities)
+def checkedProbeStages (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
     (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput) :
-    CheckOutcome :=
-  let staticIssues :=
+    Generic.CheckPipeline (List ResolvedPin) LoweredPins CheckIssue LifecycleError where
+  staticIssues _ :=
     patches.filterMap fun p =>
       if p.anchorAligned then none
       else some
@@ -617,25 +619,21 @@ def checkedProbe (digest : PinBase → String) (caps : RuntimeCapabilities)
           noteId := some p.noteId
           channel := some p.channel
           reason := .staticTransportFailed (.discarded "unaligned") }
-  if !staticIssues.isEmpty then
-    .failed staticIssues
-  else
-    match resolvePins trackId patches with
-    | .error issue => .failed [issue]
-    | .ok resolved =>
-        match loweredPins caps notes resolved legacyChecked with
-        | .error err =>
-            let pinIssue : CheckIssue :=
-              { stage := .pin, trackId := trackId, reason := err }
-            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches
-            .failed (pinIssue :: idIssues)
-        | .ok pins =>
-            let modelIssues :=
-              probe.modelErrors.map fun msg =>
-                { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
-            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches
-            let all := modelIssues ++ idIssues
-            if all.isEmpty then .passed pins else .failed all
+  resolve _ := resolvePins trackId patches
+  lower resolved := loweredPins caps notes resolved legacyChecked
+  lowerIssue err := { stage := .pin, trackId := trackId, reason := err }
+  identityIssues _ := adjudicate digest trackId notes voicebankDigest phonologyDigest patches
+  modelIssues _ := probe.modelErrors.map fun msg =>
+    { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
+
+/-- 公共编排的 SVS 实例；外部返回类型与原入口保持不变。 -/
+def checkedProbe (digest : PinBase → String) (caps : RuntimeCapabilities)
+    (trackId : TrackId) (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
+    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput) :
+    CheckOutcome :=
+  (Generic.runCheckPipeline
+    (checkedProbeStages digest caps trackId notes voicebankDigest phonologyDigest
+      patches legacyChecked probe)).fold CheckOutcome.passed CheckOutcome.failed
 
 -- ============================================================
 -- 7. `planRepatch` / `runRepatch`、`replacePin` 与 History 衔接
@@ -665,8 +663,7 @@ structure PatchBatchCmd where
 
 def applyPatchBatch (patches : List TrackPatch) (cmd : PatchBatchCmd) :
     Except LifecycleError (List TrackPatch × PatchBatchCmd) :=
-  let kept := patches.filter (fun p => !(p.id ∈ cmd.discards))
-  .ok (kept ++ cmd.attaches, cmd)
+  .ok (Generic.replaceItems TrackPatch.id patches cmd.discards cmd.attaches, cmd)
 
 abbrev PinHistory := History (List TrackPatch) PatchBatchCmd
 
@@ -731,10 +728,24 @@ def planRepatchAux {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
             discards attaches (res :: results) rest
 
 /-- 批量重挂计划（对照 `Editor.plan_repatch/6`）。 -/
+def repatchPolicy {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
+    (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
+    (notePhonemes : NotePhonemes Ph) :
+    Generic.RepatchPolicy (TrackPatch × String) (TrackPatch × Bool)
+      String TrackPatch RepatchItemResult LifecycleError where
+  attempt target := planRepatchOne digest trackId notes voicebankDigest phonologyDigest
+    notePhonemes target.1 target.2
+  discard target := target.1.id
+  attachment candidate := candidate.1
+  succeeded target candidate := ⟨target.1.id, .repatched candidate.2⟩
+  degraded target err := ⟨target.1.id, .degraded err⟩
+
 def planRepatch {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
     (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
     (notePhonemes : NotePhonemes Ph) (targets : List (TrackPatch × String)) : RepatchPlan :=
-  planRepatchAux digest trackId notes voicebankDigest phonologyDigest notePhonemes [] [] [] targets
+  let batch := Generic.planReplacements
+    (repatchPolicy digest trackId notes voicebankDigest phonologyDigest notePhonemes) targets
+  ⟨batch.discards, batch.attaches, batch.reports⟩
 
 /--
 执行 repatch 计划（对照 `Editor.run_repatch/3`）：

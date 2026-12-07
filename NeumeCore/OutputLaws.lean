@@ -1,4 +1,4 @@
-import NeumeCore.Output
+import NeumeCore.Instances.OutputCompatibility
 import NeumeCore.PinLaws
 import NeumeCore.Theorems
 
@@ -476,7 +476,7 @@ theorem pipeline_duration_runs_before_pitch (digest : OutputBase → String)
           channel := .pitch
           projections := (merge digest durPacket durationPins).projections }
         pitchPins) := by
-  simp [runPipeline, hpitch]
+  simp [runPipeline_eq_reference, runPipelineReference, hpitch]
 
 /-- 下游 pitch 模型失败时，`runPipeline` 不抹掉已取得的 `duration` 投影、
 将 `pitch` 投影置空 `[]`（不伪造下游底料）、置 `available = false` 并追加 `kind := .model` 错误条目。 -/
@@ -513,7 +513,7 @@ theorem pipeline_pitch_failure_preserves_duration_projections
       available := false }
   let final := merge digest failedPitch pitchPins
   refine ⟨final, ?_, ?_, ?_, ?_, ?_⟩
-  · simp [runPipeline, hfail, final, failedPitch, afterDur, modelEntry]
+  · simp [runPipeline_eq_reference, runPipelineReference, hfail, final, failedPitch, afterDur, modelEntry]
   · have hprojEq : final.projections = putAssoc afterDur.projections .pitch [] := by
       unfold final merge
       rw [mergeLoop_preserves_projections]
