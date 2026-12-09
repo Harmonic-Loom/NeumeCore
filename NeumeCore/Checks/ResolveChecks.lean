@@ -137,7 +137,7 @@ private def mkOrdinalPatch (tid : TrackId) (channel : String) (nid : ElemId) (ve
 
 private def attachOne (ws : TestWs) (idx : Nat) (p : TestPatch) :
     IO (TestWs × TestPatch) :=
-  unwrapOk s!"attachPatch {idx}" (Workspace.attachPatch defaultPatchIdMinter ws.editVersion idx ws p)
+  unwrapOk s!"attachPatch {idx}" (Workspace.attachPatch defaultPatchIdMinter ws.nextPatchSeq idx ws p)
 
 private def baseWorkspace : IO TestWs := do
   let ws0 : TestWs := Workspace.empty "ws-resolve" () () 480 (some (100 : Coord))

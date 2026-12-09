@@ -86,6 +86,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 - `History`：对 `(S, C, exec)` 参数化的**分支**历史树，节点 id 递减做良基递归，不需要 fuel。
   支持 `g-` / `g+` 游标、周期 checkpoint、`squash` 压缩与 `restore` 持久化往返。
 - `Track` / `Workspace`：轨道聚合与多轨编辑根。写时 `transport`、Tempo Echo、命名空间硬隔离。
+  Patch ID 按 Track 作用域并永久去重，Track ID 删除后不可重建；tempo 历史读取 `editVersion` 快照。
 - `Command`：11 种写命令的统一执行入口，全部满足重放幂等。
 - `Resolve`：**引擎无关**的两阶段检查。静态阶段比对 digest，`:probe` 阶段放行给宿主。
 
@@ -122,7 +123,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
 | `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
 
-`Main.lean` 汇总所有 `run` 入口，一次跑完 **468 项**检查（其中 43 项为公共架构场景）。
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **487 项**检查（其中 43 项为公共架构场景）。
 
 ## 想改什么，改哪里
 

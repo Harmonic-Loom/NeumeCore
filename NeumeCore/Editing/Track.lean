@@ -9,8 +9,8 @@ import NeumeCore.Temporal.SpaceLaws
 设计要点：
 - 以代数类型 `TrackKind`（`vocal | tempo | audio`）替代 Elixir 模块反射，直接决定
   `coordDomain`（`:tick | :frame`）与 `:tempo_derive` 能力。
-- 每条轨道持有 `Space ElemId` 与五张旁表：`elementsById`、`spansByVersion`、
-  `versionClock`、`patches`、`deadPatches`。
+- 每条轨道持有 `Space ElemId` 与六张旁表：`elementsById`、`spansByVersion`、
+  `versionClock`、`patches`、`deadPatches`、`seenPatchIds`；Patch ID 在 Track 内永不复用。
 - 写时同步 `sync` 更新元素表、稀疏区间快照表并在 transport 前移除 `patchesRemove`；
   `transportPatches` 把存活 patch 精确划分为 `(survivors, dead)`（不静默丢弃）。
 - `truncate` 同步截断 `space`、`spansByVersion` 与 `versionClock`，对后两者保留
@@ -24,6 +24,9 @@ namespace NeumeCore
 abbrev TrackId := String
 abbrev ElemId := String
 abbrev PatchId := String
+
+/-- Patch 在所属 Workspace 内按 Track 隔离；跨 Workspace 的持久引用须由宿主再加 Workspace 身份。 -/
+abbrev PatchRef := TrackId × PatchId
 
 /-- 通用关联表查找。 -/
 def lookupAssoc {K V : Type} [DecidableEq K] : List (K × V) → K → Option V
@@ -48,6 +51,11 @@ def removeAssoc {K V : Type} [DecidableEq K] : List (K × V) → K → List (K �
 def uniqueKeysBool {K : Type} [DecidableEq K] : List K → Bool
   | [] => true
   | k :: rest => !(rest.contains k) && uniqueKeysBool rest
+
+/-- 返回列表中的首个重复键。 -/
+def firstDuplicate {K : Type} [DecidableEq K] : List K → Option K
+  | [] => none
+  | k :: rest => if rest.contains k then some k else firstDuplicate rest
 
 /-- 检查两个键列表是否表示同一有限集合。 -/
 def sameKeySetBool {K : Type} [DecidableEq K] (xs ys : List K) : Bool :=
@@ -157,6 +165,10 @@ inductive TrackError where
   | elementsTableMismatch
   | spansTableMismatch
   | invalidTrackSpan (id : ElemId) (span : Interval)
+  | missingPatchId
+  | duplicatePatchId (patchId : PatchId)
+  | patchTrackMismatch (expected actual : TrackId)
+  | unregisteredPatchId (patchId : PatchId)
   deriving Repr, DecidableEq
 
 /-- 轨道完整状态（镜像 `Coconut.Edit.Track`）。 -/
@@ -172,6 +184,8 @@ structure Track (V Meta Extras Payload : Type) where
   elementsById : List (ElemId × TrackElement V) := []
   patches : List (EditPatch Payload) := []
   deadPatches : List (EditPatch Payload × DeadReason) := []
+  /-- 永久身份墓碑：坟场排空、旁表移除均不得清除。 -/
+  seenPatchIds : List PatchId := []
   deriving Repr, DecidableEq
 
 namespace Track
@@ -258,7 +272,47 @@ def checkSpans : List (ElemId × Interval) → Except TrackError Unit
       if validSpanBool span then checkSpans rest
       else .error (.invalidTrackSpan id span)
 
-/-- 校验单轨全量状态不变量：三表键集与 `space.ids` 严格对齐，且全部 span 合法。 -/
+/-- 校验即将入库的 Patch：必须有未使用的 ID、归属本轨，且批内不重复。 -/
+def validateNewPatches {Payload : Type} (trackId : TrackId) (seen : List PatchId) :
+    List (EditPatch Payload) → Except TrackError Unit
+  | [] => .ok ()
+  | p :: rest =>
+      match p.id with
+      | none => .error .missingPatchId
+      | some pid =>
+          if p.trackId != trackId then
+            .error (.patchTrackMismatch trackId p.trackId)
+          else if seen.contains pid || rest.any (fun q => q.id == some pid) then
+            .error (.duplicatePatchId pid)
+          else
+            validateNewPatches trackId seen rest
+
+/-- 校验已入库 Patch：归属、ID 唯一性及永久墓碑登记缺一不可。 -/
+def validateStoredPatches {Payload : Type} (trackId : TrackId) (seen : List PatchId) :
+    List (EditPatch Payload) → Except TrackError Unit
+  | [] => .ok ()
+  | p :: rest =>
+      match p.id with
+      | none => .error .missingPatchId
+      | some pid =>
+          if p.trackId != trackId then
+            .error (.patchTrackMismatch trackId p.trackId)
+          else if rest.any (fun q => q.id == some pid) then
+            .error (.duplicatePatchId pid)
+          else if !(seen.contains pid) then
+            .error (.unregisteredPatchId pid)
+          else
+            validateStoredPatches trackId seen rest
+
+/-- 预登记一批新 Patch 的永久 ID；实际挂载可在后续 transport 完成后进行。 -/
+def reservePatches {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload)
+    (patches : List (EditPatch Payload)) : Except TrackError (Track V Meta Extras Payload) :=
+  match validateNewPatches t.id t.seenPatchIds patches with
+  | .error e => .error e
+  | .ok () =>
+      .ok { t with seenPatchIds := t.seenPatchIds ++ patches.filterMap (fun p => p.id) }
+
+/-- 校验三表键集与 span；该结构谓词刻意不随 Patch 重排变化。 -/
 def validateState {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload) :
     Except TrackError Unit := do
   let liveIds := t.space.ids
@@ -273,6 +327,19 @@ def validateState {V Meta Extras Payload : Type} (t : Track V Meta Extras Payloa
     .error .spansTableMismatch
   else
     checkSpans spanList
+
+/-- 校验 Patch 归属、ID 唯一性和永久墓碑登记。 -/
+def validateIdentityState {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload) :
+    Except TrackError Unit :=
+  match firstDuplicate t.seenPatchIds with
+  | some pid => .error (.duplicatePatchId pid)
+  | none => validateStoredPatches t.id t.seenPatchIds (t.patches ++ t.deadPatches.map Prod.fst)
+
+/-- 单轨完整校验：结构合法性与 Patch 身份合法性分别判定、依次执行。 -/
+def validateFullState {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload) :
+    Except TrackError Unit := do
+  validateState t
+  validateIdentityState t
 
 /-- 提取轨道上所有存活的 Metric 锚。 -/
 def metricAnchors {Payload : Type} (patches : List (EditPatch Payload)) :
@@ -342,14 +409,11 @@ private def sortTempoSteps : List WarpProvider.TempoStep → List WarpProvider.T
   | [] => []
   | x :: xs => insertTempoStep x (sortTempoSteps xs)
 
-/--
-按指定单轨 `Space` 版本投影精确 tempo 阶梯 `[(tick, milliBpm)]`（按 tick 升序）。
-镜像 `Coconut.Edit.Track.Tempo.tempo_steps_at/2`。
--/
-def tempoStepsAt {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload)
-    (version : Version) : List WarpProvider.TempoStep :=
+/-- 投影 Track **当前状态**的精确 tempo 阶梯；历史查询由 Workspace 的编辑版本快照负责。 -/
+def currentTempoSteps {V Meta Extras Payload : Type} (t : Track V Meta Extras Payload) :
+    List WarpProvider.TempoStep :=
   let raw :=
-    (spansAt t version).filterMap fun (id, (start, _stop)) =>
+    (latestSpans t).filterMap fun (id, (start, _stop)) =>
       match coordToTick? start, lookupAssoc t.elementsById id with
       | some tick, some (.tempo milli) => some (tick, milli)
       | _, _ => none

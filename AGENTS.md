@@ -20,7 +20,7 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 
 ```bash
 lake build            # 233 jobs，0 warning
-lake exe neume_core   # All 468 NeumeCore checks passed
+lake exe neume_core   # All 487 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -103,6 +103,14 @@ track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌
 ### H12 全局门禁不短路
 `GlobalsGate` 必须收集**全部**越界旋钮再一次性返回，不能只报第一个。
 
+### H13 Patch / Track 身份不得复活
+Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排空也不例外。Patch 自报 `trackId`
+必须等于实际容器。Track ID 删除后不得同名重建，repatch 得到新身份，不能制造 ABA。
+
+### H14 tempo 历史必须读快照
+`tempoStepsAt` 以 `editVersion` 查询完整快照，禁止把历史 span 与当前 `elementsById` 混用。
+纯内容修改和删除 tempo 也必须让旧/新版本分别得到各自阶梯。
+
 ## 4. 允许的实现自由（这些**不是**不变量，别为了对齐而自找麻烦）
 
 | 内核里的写法 | 你可以在目标语言里换成 |
@@ -114,7 +122,7 @@ track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 468 个场景，在你的实现上必须全部给出同样结果。**
+判据只有一条：**`*Checks.lean` 里的 487 个场景，在你的实现上必须全部给出同样结果。**
 
 ## 5. 非目标（不要塞进内核）
 
@@ -128,7 +136,7 @@ track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：把 468 条检查抄成目标语言的测试。不要先写实现再补测试。
+1. **先跑通验收**：把 487 条检查抄成目标语言的测试。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。

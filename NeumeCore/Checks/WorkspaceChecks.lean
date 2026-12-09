@@ -12,7 +12,9 @@ C2 端到端可执行测试矩阵（覆盖 `Track` / `Workspace` / `Command` 及
 - W06：Tempo Echo 端到端（120→60 BPM 使未触及人声轨 `:frame` 锚翻倍；同批触及轨不双移；音频轨与非 `:frame` 锚原样不动）；
 - W07：`Track.truncate` 稀疏基线保持；
 - W08：完整 C1 `History (Workspace) (Command)` 闭环（ID 铸造 undo/redo、`repatchPatches` 单边撤销、
-  `consumeDead` 排空与空排空不落边、分支 + `squash` + `restore` 逐位往返）。
+  `consumeDead` 排空与空排空不落边、分支 + `squash` + `restore` 逐位往返）；
+- W09–W11：Patch 单调铸造、Track 内作用域、永久身份墓碑、全部写入口与删轨重建守卫；
+- W12：tempo 内容修改/删除的编辑版本快照、frame echo 与 History 逐位重放。
 -/
 
 set_option autoImplicit false
@@ -327,6 +329,116 @@ def run : IO Unit := do
   checkExcept "W08g restore(toSnapshot) round-trips full Workspace History bitwise"
     (History.restore execR (History.toSnapshot hb)) (.ok hb)
 
-  IO.println "All 33 NeumeCore Workspace/Command checks passed."
+  -- W09: Patch ID 单调铸造、永久墓碑与 Track 内作用域
+  let (wsId1, mintedId1) ← unwrapOk "W09 first attach"
+    (Workspace.attachPatches defaultPatchIdMinter ws5 [ordPatch])
+  let (wsId2, mintedId2) ← unwrapOk "W09 second attach"
+    (Workspace.attachPatches defaultPatchIdMinter wsId1 [ordPatch])
+  check "W09a consecutive attach commands never collide"
+    (mintedId1.map (fun p => p.id), mintedId2.map (fun p => p.id))
+    ([some "Patch_0_0"], [some "Patch_1_0"])
+  let pid1 := match mintedId1 with | [p] => p.id.getD "" | _ => ""
+  let wsDiscard1 ← unwrapOk "W09 discard first"
+    (Workspace.discardPatches wsId2 [("vocal", pid1, "first")])
+  let wsDiscard2 ← unwrapOk "W09 discard second"
+    (Workspace.discardPatches wsDiscard1 [("vocal", "Patch_1_0", "second")])
+  let trackDiscard2 ← unwrapOk "W09 empty after scoped discards" (Workspace.fetchTrack wsDiscard2 "vocal")
+  check "W09b both minted ids remain precisely addressable" trackDiscard2.patches.length 0
+  let duplicatePatch : EditPatch WPayload := { ordPatch with id := some "dup" }
+  let (wsDup, _) ← unwrapOk "W09 seed explicit id"
+    (Workspace.attachPatches defaultPatchIdMinter wsId2 [duplicatePatch])
+  checkExcept "W09c explicit duplicate id rejected"
+    (Workspace.attachPatches defaultPatchIdMinter wsDup [duplicatePatch])
+    (.error (.trackInvalid "vocal" (.duplicatePatchId "dup")))
+  let sameOld : EditPatch WPayload := { ordPatch with id := some pid1 }
+  checkExcept "W09d repatch cannot reuse discarded id"
+    (Command.execute defaultPatchIdMinter wsId2
+      (.repatchPatches [("vocal", pid1, "replace")] [sameOld]))
+    (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
+  let (wsRep, resolvedRep) ← unwrapOk "W09 fresh repatch"
+    (Command.execute defaultPatchIdMinter wsId2
+      (.repatchPatches [("vocal", pid1, "replace")] [ordPatch]))
+  let repatchedPid := match resolvedRep with
+    | .repatchPatches _ [p] _ => p.id.getD ""
+    | _ => ""
+  check "W09e successful repatch mints a fresh identity" (repatchedPid != pid1) true
+  let (_, wsRepDrained) := Workspace.takeDeadPatches wsRep
+  checkExcept "W09f draining graveyard does not revive id"
+    (Workspace.attachPatches defaultPatchIdMinter wsRepDrained [sameOld])
+    (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
+  let sharedAudio : EditPatch WPayload := { duplicatePatch with trackId := "audio" }
+  let (wsCross, _) ← unwrapOk "W09 same id on two tracks"
+    (Workspace.attachPatches defaultPatchIdMinter wsId2 [duplicatePatch, sharedAudio])
+  let wsCrossDiscard ← unwrapOk "W09 discard only vocal scoped id"
+    (Workspace.discardPatches wsCross [("vocal", "dup", "vocal only")])
+  let crossAudio ← unwrapOk "W09 audio scoped id survives" (Workspace.fetchTrack wsCrossDiscard "audio")
+  check "W09g patch id scope is track-local" crossAudio.patches.length 1
+
+  -- W10: patchesAdd / addTrack 与 Track 生命周期守卫
+  let noIdAdd : EditPatch WPayload := { ordPatch with id := none }
+  checkExcept "W10a patchesAdd requires resolved id"
+    (Workspace.applyBatch ws5 "vocal" 5 [] { patchesAdd := [noIdAdd] })
+    (.error (.trackInvalid "vocal" .missingPatchId))
+  let foreignAdd : EditPatch WPayload := { duplicatePatch with trackId := "missing" }
+  checkExcept "W10b patchesAdd cannot disagree with containing track"
+    (Workspace.applyBatch ws5 "vocal" 5 [] { patchesAdd := [foreignAdd] })
+    (.error (.trackInvalid "vocal" (.patchTrackMismatch "vocal" "missing")))
+  let tickAudioAdd : EditPatch WPayload :=
+    { duplicatePatch with
+      trackId := "audio"
+      anchor := .metric { coord := .tick, start := 0, stop := 100, atVersion := 0 } }
+  checkExcept "W10c patchesAdd shares anchor-domain guard"
+    (Workspace.applyBatch ws5 "audio" 5 [] { patchesAdd := [tickAudioAdd] })
+    (.error (.anchorCoordMismatch .tick .frame))
+  checkExcept "W10d patchesAdd cannot reuse historically seen id"
+    (Workspace.applyBatch wsId2 "vocal" 5 [] { patchesAdd := [sameOld] })
+    (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
+  let badNewTrack : TestTrack :=
+    { mkTrack "bad" .vocal with patches := [foreignAdd], seenPatchIds := ["dup"] }
+  checkExcept "W10e addTrack validates prepopulated patch ownership"
+    (Workspace.addTrack ws5 badNewTrack)
+    (.error (.trackInvalid "bad" (.patchTrackMismatch "bad" "missing")))
+  let wsRemoved ← unwrapOk "W10 remove audio" (Workspace.removeTrack ws5 "audio")
+  checkExcept "W10f removed track id cannot be reincarnated"
+    (Workspace.addTrack wsRemoved audio) (.error (.trackIdRetired "audio"))
+
+  -- W11: 原始状态的全量校验同样覆盖 Patch 身份
+  let invalidRawTrack : TestTrack := { vocal with patches := [noIdAdd] }
+  let invalidRawWs : TestWS := { ws5 with tracks := putAssoc ws5.tracks "vocal" invalidRawTrack }
+  checkExcept "W11 full validate rejects stored patch without id"
+    (Workspace.validate invalidRawWs) (.error (.trackInvalid "vocal" .missingPatchId))
+
+  -- W12: tempo 纯内容修改/删除读取独立编辑版本快照
+  let updateTempoChanges : SideChanges WVal WPayload :=
+    { elements := [("t0", .upsert (.tempo 60000))] }
+  let wsUpdated ← unwrapOk "W12 tempo content update"
+    (Workspace.applyBatch wsE5 Workspace.tempoGlobalId 4 [] updateTempoChanges)
+  check "W12a old and new tempo snapshots stay distinct"
+    (Workspace.tempoStepsAt wsUpdated 4, Workspace.tempoStepsAt wsUpdated 5)
+    (some [(0, 120000)], some [(0, 60000)])
+  let updatedA ← unwrapOk "W12 fetch updated vocalA" (Workspace.fetchTrack wsUpdated "vocalA")
+  let updatedFrameOk :=
+    match updatedA.patches with
+    | pf :: _ => pf.anchor == .metric { coord := .frame, start := 0, stop := 100, atVersion := 1 }
+    | _ => false
+  check "W12b tempo content update echoes frame anchor" updatedFrameOk true
+  let hTempo0 : TestHist := History.new wsE5
+  let hTempo ← unwrapOk "W12 history tempo update"
+    (History.run execR hTempo0
+      (.batch [(Workspace.tempoGlobalId, [], updateTempoChanges)]))
+  let hTempoUndo ← unwrapOk "W12 undo tempo update" (History.undo execR hTempo)
+  let hTempoRedo ← unwrapOk "W12 redo tempo update" (History.redo execR hTempoUndo)
+  check "W12c tempo snapshots replay bitwise through history" hTempoRedo.present hTempo.present
+  let wsDeleted ← unwrapOk "W12 delete tempo"
+    (Workspace.applyBatch wsE5 Workspace.tempoGlobalId 4 [.delete "t0"]
+      { elements := [("t0", .delete)], spanSnapshot := [("t0", .delete)] })
+  check "W12d deletion preserves old snapshot and clears new snapshot"
+    (Workspace.tempoStepsAt wsDeleted 4, Workspace.tempoStepsAt wsDeleted 5)
+    (some [(0, 120000)], none)
+  let deletedA ← unwrapOk "W12 fetch deleted vocalA" (Workspace.fetchTrack wsDeleted "vocalA")
+  check "W12e missing new tempo visibly kills only frame anchor"
+    (deletedA.patches.length, deletedA.deadPatches.length) (2, 1)
+
+  IO.println "All 52 NeumeCore Workspace/Command checks passed."
 
 end NeumeCore.WorkspaceChecks

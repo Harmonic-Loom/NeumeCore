@@ -494,6 +494,19 @@ theorem Track.truncate_validateState_preserved {V Meta Extras Payload : Type}
     Track.truncate_latestSpans_preserved t cut
   simp only [Track.validateState, hids, helem, hspans]
 
+/-- 预登记 Patch ID 只扩展墓碑，不改变 Track 的结构字段。 -/
+theorem Track.reservePatches_structure {V Meta Extras Payload : Type}
+    {t t' : Track V Meta Extras Payload} {patches : List (EditPatch Payload)}
+    (h : Track.reservePatches t patches = .ok t') :
+    t'.id = t.id ∧ t'.kind = t.kind ∧ t'.space = t.space ∧
+      Track.validateState t' = Track.validateState t := by
+  unfold Track.reservePatches at h
+  cases hv : Track.validateNewPatches t.id t.seenPatchIds patches with
+  | error e => rw [hv] at h; cases h
+  | ok _ =>
+      rw [hv] at h; cases h
+      exact ⟨rfl, rfl, rfl, rfl⟩
+
 -- ============================================================
 -- 3. 写时 Transport 与 Tempo Echo 的 Patch 守恒律
 -- ============================================================
@@ -772,7 +785,7 @@ private theorem fetchTrack_echoFold_preserved {V Meta Extras Payload : Type}
 -- 5. Workspace.Valid 及其演进不变量
 -- ============================================================
 
-/-- 工作区的完整数学合法性不变量（命名空间隔离、全轨 `Space.Valid` + 三表对齐、`tpqn`/`frameRate`/`timeSigs` 合法）。 -/
+/-- 工作区结构合法性：命名空间、`Space.Valid`、三表对齐及全局参数；Patch/Track 身份由独立完整校验与写入口共同保证。 -/
 structure Workspace.Valid {V Meta Extras Payload : Type}
     (ws : Workspace V Meta Extras Payload) : Prop where
   tpqn_pos : 0 < ws.tpqn
@@ -787,6 +800,16 @@ structure Workspace.Valid {V Meta Extras Payload : Type}
     Space.Valid t.space ∧ Track.validateState t = .ok ()
   tempo_global_capable : ∀ t, lookupAssoc ws.globals Workspace.tempoGlobalId = some t →
     t.kind.supportsTempoDerive = true
+
+/-- tempo 快照只增加历史数据，不改变工作区结构合法性。 -/
+theorem Workspace.recordTempoSnapshot_valid {V Meta Extras Payload : Type}
+    {ws : Workspace V Meta Extras Payload} (hv : Workspace.Valid ws)
+    (newVersion : Version) (batches : List (TrackBatch V Payload)) :
+    Workspace.Valid (Workspace.recordTempoSnapshot ws newVersion batches) := by
+  unfold Workspace.recordTempoSnapshot
+  split
+  · exact { hv with }
+  · exact hv
 
 private theorem mem_assoc_imp_lookup_of_nodup {K V : Type} [DecidableEq K] :
     ∀ {xs : List (K × V)}, (xs.map Prod.fst).Nodup →
@@ -1003,32 +1026,43 @@ theorem Workspace.addTrack_valid {V Meta Extras Payload : Type}
     by_cases hdup : (lookupAssoc ws.tracks track.id).isSome = true
     · simp [hdup] at hok
     · simp only [hdup, Bool.false_eq_true, ↓reduceIte] at hok
-      by_cases htmp : track.kind.supportsTempoDerive = true
-      · simp [htmp] at hok
-      · have htmpf : track.kind.supportsTempoDerive = false := by
-          cases h : track.kind.supportsTempoDerive <;> simp_all
-        simp only [htmpf, Bool.false_eq_true, ↓reduceIte] at hok
-        cases hst : Track.validateState track with
-        | error e => rw [hst] at hok; cases hok
-        | ok _ =>
-            rw [hst] at hok; cases hok
-            refine ⟨?_, rfl⟩
-            exact
-              { tpqn_pos := hv.tpqn_pos
-                frameRate_pos := hv.frameRate_pos
-                timeSigs_valid := hv.timeSigs_valid
-                globals_nodup := hv.globals_nodup
-                tracks_nodup := putAssoc_keys_nodup ws.tracks track.id track hv.tracks_nodup
-                globals_wellFormed := hv.globals_wellFormed
-                tracks_wellFormed := fun k t hlk => by
-                  by_cases hk : k = track.id
-                  · subst hk
-                    rw [lookupAssoc_putAssoc_eq] at hlk
-                    cases hlk
-                    exact ⟨hgf, rfl, htmpf, hspace, hst⟩
-                  · rw [lookupAssoc_putAssoc_ne ws.tracks track hk] at hlk
-                    exact hv.tracks_wellFormed k t hlk
-                tempo_global_capable := hv.tempo_global_capable }
+      by_cases hret : track.id ∈ ws.seenTrackIds
+      · simp [hret] at hok
+      · simp [hret] at hok
+        by_cases htmp : track.kind.supportsTempoDerive = true
+        · simp [htmp] at hok
+        · have htmpf : track.kind.supportsTempoDerive = false := by
+            cases h : track.kind.supportsTempoDerive <;> simp_all
+          simp only [htmpf, Bool.false_eq_true, ↓reduceIte] at hok
+          cases hst : Track.validateState track with
+          | error e => rw [hst] at hok; cases hok
+          | ok _ =>
+              rw [hst] at hok
+              cases hid : Track.validateIdentityState track with
+              | error e => rw [hid] at hok; cases hok
+              | ok _ =>
+                  rw [hid] at hok; dsimp only at hok
+                  cases hdom : Workspace.validatePatchDomains ws track track.patches with
+                  | error e => rw [hdom] at hok; cases hok
+                  | ok _ =>
+                      rw [hdom] at hok; cases hok
+                      refine ⟨?_, rfl⟩
+                      exact
+                        { tpqn_pos := hv.tpqn_pos
+                          frameRate_pos := hv.frameRate_pos
+                          timeSigs_valid := hv.timeSigs_valid
+                          globals_nodup := hv.globals_nodup
+                          tracks_nodup := putAssoc_keys_nodup ws.tracks track.id track hv.tracks_nodup
+                          globals_wellFormed := hv.globals_wellFormed
+                          tracks_wellFormed := fun k t hlk => by
+                            by_cases hk : k = track.id
+                            · subst hk
+                              rw [lookupAssoc_putAssoc_eq] at hlk
+                              cases hlk
+                              exact ⟨hgf, rfl, htmpf, hspace, hst⟩
+                            · rw [lookupAssoc_putAssoc_ne ws.tracks track hk] at hlk
+                              exact hv.tracks_wellFormed k t hlk
+                          tempo_global_capable := hv.tempo_global_capable }
 
 theorem Workspace.removeTrack_valid {V Meta Extras Payload : Type}
     {ws ws' : Workspace V Meta Extras Payload} {tid : TrackId}
@@ -1149,10 +1183,10 @@ theorem Workspace.truncateTrack_valid {V Meta Extras Payload : Type}
       cases Workspace.isGlobalId t.id <;> rfl
 
 private theorem attachPatch_valid {V Meta Extras Payload : Type}
-    (minter : PatchIdMinter) (ev : Version) (idx : Nat)
+    (minter : PatchIdMinter) (seq idx : Nat)
     {ws ws' : Workspace V Meta Extras Payload} {p minted : EditPatch Payload}
     (hv : Workspace.Valid ws)
-    (hok : Workspace.attachPatch minter ev idx ws p = .ok (ws', minted)) :
+    (hok : Workspace.attachPatch minter seq idx ws p = .ok (ws', minted)) :
     Workspace.Valid ws' ∧ ws'.editVersion = ws.editVersion := by
   unfold Workspace.attachPatch at hok
   simp only [bind, Except.bind] at hok
@@ -1163,20 +1197,28 @@ private theorem attachPatch_valid {V Meta Extras Payload : Type}
       cases hchk : Workspace.checkAnchorDomain p t ws with
       | error e => rw [hchk] at hok; cases hok
       | ok _ =>
-          rw [hchk] at hok; dsimp only at hok; cases hok
-          have ⟨hid, hspace, hst⟩ := fetchTrack_valid_info hv hft
-          refine ⟨putTrack_preserves_valid hv t
-            { t with patches := t.patches ++ [Workspace.mintPatchId minter ev idx p] }
-            (hid ▸ hft) rfl rfl hspace hst, ?_⟩
-          unfold Workspace.putTrack
-          cases Workspace.isGlobalId t.id <;> rfl
+          rw [hchk] at hok; dsimp only at hok
+          cases hres : Track.reservePatches t [Workspace.mintPatchId minter seq idx p] with
+          | error e => rw [hres] at hok; cases hok
+          | ok reserved =>
+              rw [hres] at hok; dsimp only at hok; cases hok
+              have ⟨hid, hspace, hst⟩ := fetchTrack_valid_info hv hft
+              have ⟨rid, rkind, rspace, rst⟩ := Track.reservePatches_structure hres
+              have hspaceR : Space.Valid reserved.space := by simpa only [rspace] using hspace
+              have hstR : Track.validateState reserved = .ok () := by rw [rst]; exact hst
+              have hvPut := putTrack_preserves_valid hv t
+                { reserved with patches := reserved.patches ++ [Workspace.mintPatchId minter seq idx p] }
+                (hid ▸ hft) rid rkind hspaceR hstR
+              refine ⟨{ hvPut with }, ?_⟩
+              unfold Workspace.putTrack
+              cases Workspace.isGlobalId reserved.id <;> rfl
 
 private theorem attachPatchesLoop_valid {V Meta Extras Payload : Type}
-    (minter : PatchIdMinter) (ev : Version) :
+    (minter : PatchIdMinter) :
     ∀ (idx : Nat) (ws ws' : Workspace V Meta Extras Payload)
       (ps acc minted : List (EditPatch Payload)),
       Workspace.Valid ws →
-      Workspace.attachPatchesLoop minter ev idx ws ps acc = .ok (ws', minted) →
+      Workspace.attachPatchesLoop minter idx ws ps acc = .ok (ws', minted) →
       Workspace.Valid ws' ∧ ws'.editVersion = ws.editVersion := by
   intro idx ws ws' ps acc minted
   induction ps generalizing idx ws acc with
@@ -1188,12 +1230,12 @@ private theorem attachPatchesLoop_valid {V Meta Extras Payload : Type}
   | cons p rest ih =>
       intro hv hok
       simp only [Workspace.attachPatchesLoop, bind, Except.bind] at hok
-      cases ha : Workspace.attachPatch minter ev idx ws p with
+      cases ha : Workspace.attachPatch minter ws.nextPatchSeq idx ws p with
       | error e => rw [ha] at hok; cases hok
       | ok res =>
           rcases res with ⟨ws1, m⟩
           rw [ha] at hok; dsimp only at hok
-          have ⟨hv1, hev1⟩ := attachPatch_valid minter ev idx hv ha
+          have ⟨hv1, hev1⟩ := attachPatch_valid minter ws.nextPatchSeq idx hv ha
           have ⟨hv2, hev2⟩ := ih (idx + 1) ws1 (m :: acc) hv1 hok
           exact ⟨hv2, hev2.trans hev1⟩
 
@@ -1203,7 +1245,7 @@ theorem Workspace.attachPatches_valid {V Meta Extras Payload : Type}
     (hv : Workspace.Valid ws)
     (hok : Workspace.attachPatches minter ws ps = .ok (ws', minted)) :
     Workspace.Valid ws' ∧ ws'.editVersion = ws.editVersion :=
-  attachPatchesLoop_valid minter ws.editVersion 0 ws ws' ps [] minted hv hok
+  attachPatchesLoop_valid minter 0 ws ws' ps [] minted hv hok
 
 private theorem discardPatchOne_valid {V Meta Extras Payload : Type}
     {ws : Workspace V Meta Extras Payload} (hv : Workspace.Valid ws)
@@ -1388,10 +1430,23 @@ theorem Workspace.applyBatches_valid {V Meta Extras Payload : Type}
                 let trSynced := Track.sync
                   { tr with space := sp', versionClock := tr.recordClock sp'.version newVer }
                   sp'.version changes
-                have hsync_id : trSynced.id = tid := htr_info.1
-                have hsync_kind : trSynced.kind = tr.kind := rfl
-                have hsync_sp : Space.Valid trSynced.space := hsp'_valid
-                have hh1 : HalfValid (tid :: touched) (Workspace.putTrack w trSynced) := by
+                have hdom : Workspace.validatePatchDomains w trSynced changes.patchesAdd = .ok () := by
+                  cases h : Workspace.validatePatchDomains w trSynced changes.patchesAdd with
+                  | error e => rw [h] at hrun; cases hrun
+                  | ok _ => rfl
+                rw [hdom] at hrun; dsimp only at hrun
+                have hres : ∃ reserved, Track.reservePatches trSynced changes.patchesAdd = .ok reserved := by
+                  cases h : Track.reservePatches trSynced changes.patchesAdd with
+                  | error e => rw [h] at hrun; cases hrun
+                  | ok reserved => exact ⟨reserved, rfl⟩
+                rcases hres with ⟨trReserved, hres⟩
+                rw [hres] at hrun; dsimp only at hrun
+                have ⟨rid, rkind, rspace, _⟩ := Track.reservePatches_structure hres
+                have hsync_id : trReserved.id = tid := rid.trans htr_info.1
+                have hsync_kind : trReserved.kind = tr.kind := rkind.trans rfl
+                have hsync_sp : Space.Valid trReserved.space := by rw [rspace]; exact hsp'_valid
+                let trSynced := trReserved
+                have hh1 : HalfValid (tid :: touched) (Workspace.putTrack w trReserved) := by
                   unfold Workspace.putTrack
                   rw [hsync_id]
                   by_cases hg : Workspace.isGlobalId tid = true
@@ -1663,9 +1718,15 @@ theorem Workspace.applyBatches_valid {V Meta Extras Payload : Type}
                       · exact hw.2.2.2.2 (by simpa using hm)⟩
                   tempo_global_capable := a8 }
               have hv2 : Workspace.Valid { ws1 with editVersion := ws.editVersion + 1 } := { hv1 with }
-              have ⟨hv3, hev3⟩ := hTransValid { ws1 with editVersion := ws.editVersion + 1 } batches hv2
+              have hv2s := Workspace.recordTempoSnapshot_valid hv2 (ws.editVersion + 1) batches
+              have hev2s : (Workspace.recordTempoSnapshot
+                  { ws1 with editVersion := ws.editVersion + 1 } (ws.editVersion + 1) batches).editVersion =
+                  ws.editVersion + 1 := by
+                unfold Workspace.recordTempoSnapshot
+                split <;> rfl
+              have ⟨hv3, hev3⟩ := hTransValid _ batches hv2s
               have ⟨hv4, hev4⟩ := hEchoValid _ batches hv3
-              exact ⟨hv4, hev4.trans hev3⟩
+              exact ⟨hv4, hev4.trans (hev3.trans hev2s)⟩
 
 -- ============================================================
 -- 6. Command.execute 重放幂等定理与合法性保持
@@ -1700,24 +1761,27 @@ private theorem attachPatch_idempotent {V Meta Extras Payload : Type}
       | error e => rw [hchk] at hok; cases hok
       | ok _ =>
           rw [hchk] at hok; dsimp only at hok
-          cases hok
-          have htid : (Workspace.mintPatchId minter ev idx p).trackId = p.trackId := by
-            cases hp : p.id <;> simp [Workspace.mintPatchId, hp]
-          rw [htid, hft]
-          dsimp only
-          rw [checkAnchorDomain_mint, hchk]
-          dsimp only
-          rw [mintPatchId_idempotent]
+          cases hres : Track.reservePatches t [Workspace.mintPatchId minter ev idx p] with
+          | error e => rw [hres] at hok; cases hok
+          | ok reserved =>
+              rw [hres] at hok; dsimp only at hok; cases hok
+              have htid : (Workspace.mintPatchId minter ev idx p).trackId = p.trackId := by
+                cases hp : p.id <;> simp [Workspace.mintPatchId, hp]
+              rw [htid, hft]
+              dsimp only
+              rw [checkAnchorDomain_mint, hchk]
+              dsimp only
+              rw [mintPatchId_idempotent, hres]
 
 private theorem attachPatchesLoop_shift {V Meta Extras Payload : Type}
-    (minter : PatchIdMinter) (ev : Version) :
+    (minter : PatchIdMinter) :
     ∀ (j : Nat) (w : Workspace V Meta Extras Payload)
       (ys b1 b2 : List (EditPatch Payload))
       (wFinal : Workspace V Meta Extras Payload)
       (res1 : List (EditPatch Payload)),
-      Workspace.attachPatchesLoop minter ev j w ys b1 = .ok (wFinal, res1) →
+      Workspace.attachPatchesLoop minter j w ys b1 = .ok (wFinal, res1) →
       ∃ suffix, res1 = b1.reverse ++ suffix ∧
-        Workspace.attachPatchesLoop minter ev j w ys b2 = .ok (wFinal, b2.reverse ++ suffix) := by
+        Workspace.attachPatchesLoop minter j w ys b2 = .ok (wFinal, b2.reverse ++ suffix) := by
   intro j w ys
   induction ys generalizing j w with
   | nil =>
@@ -1728,7 +1792,7 @@ private theorem attachPatchesLoop_shift {V Meta Extras Payload : Type}
   | cons y ys' ihy =>
       intro b1 b2 wF r1 hr1
       simp only [Workspace.attachPatchesLoop, bind, Except.bind] at hr1 ⊢
-      cases hay : Workspace.attachPatch minter ev j w y with
+      cases hay : Workspace.attachPatch minter w.nextPatchSeq j w y with
       | error e => rw [hay] at hr1; cases hr1
       | ok ry =>
           rcases ry with ⟨wy, my⟩
@@ -1739,12 +1803,12 @@ private theorem attachPatchesLoop_shift {V Meta Extras Payload : Type}
           · simpa [List.append_assoc] using hr2
 
 private theorem attachPatchesLoop_idempotent {V Meta Extras Payload : Type}
-    (minter : PatchIdMinter) (ev : Version) :
+    (minter : PatchIdMinter) :
     ∀ (idx : Nat) (ws ws' : Workspace V Meta Extras Payload)
       (ps acc minted : List (EditPatch Payload)),
-      Workspace.attachPatchesLoop minter ev idx ws ps acc = .ok (ws', minted) →
+      Workspace.attachPatchesLoop minter idx ws ps acc = .ok (ws', minted) →
       ∃ tail, minted = acc.reverse ++ tail ∧
-        Workspace.attachPatchesLoop minter ev idx ws tail [] = .ok (ws', tail) := by
+        Workspace.attachPatchesLoop minter idx ws tail [] = .ok (ws', tail) := by
   intro idx ws ws' ps acc minted
   induction ps generalizing idx ws acc with
   | nil =>
@@ -1755,7 +1819,7 @@ private theorem attachPatchesLoop_idempotent {V Meta Extras Payload : Type}
   | cons p rest ih =>
       intro hok
       simp only [Workspace.attachPatchesLoop, bind, Except.bind] at hok
-      cases ha : Workspace.attachPatch minter ev idx ws p with
+      cases ha : Workspace.attachPatch minter ws.nextPatchSeq idx ws p with
       | error e => rw [ha] at hok; cases hok
       | ok res =>
           rcases res with ⟨ws1, m⟩
@@ -1763,8 +1827,9 @@ private theorem attachPatchesLoop_idempotent {V Meta Extras Payload : Type}
           rcases ih (idx + 1) ws1 (m :: acc) hok with ⟨tail, hminted, hloop⟩
           refine ⟨m :: tail, ?_, ?_⟩
           · rw [hminted]; simp [List.append_assoc]
-          · simp only [Workspace.attachPatchesLoop, bind, Except.bind, attachPatch_idempotent minter ev idx ha]
-            rcases attachPatchesLoop_shift minter ev (idx + 1) ws1 tail [] [m] ws' tail hloop with
+          · simp only [Workspace.attachPatchesLoop, bind, Except.bind,
+              attachPatch_idempotent minter ws.nextPatchSeq idx ha]
+            rcases attachPatchesLoop_shift minter (idx + 1) ws1 tail [] [m] ws' tail hloop with
               ⟨suf, hsuf, hres⟩
             simp only [List.reverse_nil, List.nil_append] at hsuf
             rw [← hsuf] at hres
@@ -1775,7 +1840,7 @@ theorem Workspace.attachPatches_idempotent {V Meta Extras Payload : Type}
     {ws ws' : Workspace V Meta Extras Payload} {patches minted : List (EditPatch Payload)}
     (hok : Workspace.attachPatches minter ws patches = .ok (ws', minted)) :
     Workspace.attachPatches minter ws minted = .ok (ws', minted) := by
-  rcases attachPatchesLoop_idempotent minter ws.editVersion 0 ws ws' patches [] minted hok with
+  rcases attachPatchesLoop_idempotent minter 0 ws ws' patches [] minted hok with
     ⟨tail, hEq, hloop⟩
   simp only [List.reverse_nil, List.nil_append] at hEq
   subst hEq

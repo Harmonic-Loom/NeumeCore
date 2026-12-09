@@ -58,12 +58,12 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **468 项检查**（原有 425 项 + 公共架构 43 项）：
+可执行程序运行 **487 项检查**（原有 468 项 + Patch 身份与 tempo 快照 19 项）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **42 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
 - **44 项** 泛型分支 History（含多 frontier `squash`、8 类畸形 `restore` 拦截与 100 步压力回路）检查（`HistoryChecks.lean`）；
-- **33 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
+- **52 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
 - **22 项** Coconut Render Resolve 两阶段检查、无短路聚合、`:probe` 豁免、fanout/覆盖折叠与传输幂等检查（`ResolveChecks.lean`）；
 - **10 项** Neume D1 显式 melisma 分组、删头晋升、出缝断组与拆分并组检查（`SyllableChecks.lean`）；
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
@@ -125,8 +125,9 @@ lake exe neume_core
 - [History.lean](<NeumeCore/Editing/History.lean>) & [HistoryLaws.lean](<NeumeCore/Editing/HistoryLaws.lean>)（37 条公开定理）：
   - 对 `(S, C, exec)` 参数化的分支历史树，以 `NodeId` 递减的良基递归实现 `materializeAt` 与 `replayStepsAt`（无需 fuel）。
   - 证明 `History.Valid`、`materializeAt_sound` / `stateAt_cursor_eq_present`（§12.6 重放等价）、`replayStepsAt_le_mod` / `replayStepsAt_lt_interval`（§12.3 任意分叉与 `squash` 后重放边数严格 `< checkpointInterval`）、`undo`/`redo`（`g-`/`g+`）逐位往返与全窗口无遗漏清扫 `undoSweep_full_from_tip`（`nodes_length_eq`）、`squash_valid` / `squash_stateAt_kept` / `squash_stateAt_dropped`、`run_valid` / `run_stalePin`，以及持久化往返与健全性 `restore_toSnapshot` / `restore_sound`。
-- [Track.lean](<NeumeCore/Editing/Track.lean>)、[Workspace.lean](<NeumeCore/Editing/Workspace.lean>)、[Command.lean](<NeumeCore/Editing/Command.lean>) & [WorkspaceLaws.lean](<NeumeCore/Editing/WorkspaceLaws.lean>)（45 条公开定理）：
-  - `TrackKind`（`vocal | tempo | audio`）、五张同步旁表与无条件基线保持截断 `truncateVersioned`（`Track.truncate_spansAt_preserved`、`truncate_editVersionAt_preserved`、`truncate_latestSpans_preserved`、`truncate_space_valid`、`truncate_validateState_preserved`）。
+- [Track.lean](<NeumeCore/Editing/Track.lean>)、[Workspace.lean](<NeumeCore/Editing/Workspace.lean>)、[Command.lean](<NeumeCore/Editing/Command.lean>) & [WorkspaceLaws.lean](<NeumeCore/Editing/WorkspaceLaws.lean>)（47 条公开定理）：
+  - `TrackKind`（`vocal | tempo | audio`）、六张同步旁表与无条件基线保持截断 `truncateVersioned`（`Track.truncate_spansAt_preserved`、`truncate_editVersionAt_preserved`、`truncate_latestSpans_preserved`、`truncate_space_valid`、`truncate_validateState_preserved`）。
+  - Patch ID 的 Track 内作用域、Workspace 单调铸造、永久 `seenPatchIds` / `seenTrackIds` 墓碑与全写入口归属检查；tempo 使用 `tempoStepsByEditVersion` 历史快照（`Track.reservePatches_structure`、`Workspace.recordTempoSnapshot_valid`）。
   - 写时 transport 与 Tempo Echo 的 Patch 守恒律（`Track.transportPatches_conservation`、`Workspace.applyEcho_conservation`、`killFrameAnchors_conservation`）。
   - Tempo Echo 隔离与不双移定理（`echoTempoTransport_noop_without_tempo`、`echoAnchor_preserves_non_frame`、`echoTrack_tempoShift_valid`、`echoTempoTransport_skips_touched`、`echoTempoTransport_skips_frame_domain`）。
   - `Workspace.Valid` 命名空间硬隔离与全部写入口的 `editVersion` 演进律（`empty_valid`、`addTrack_valid`、`removeTrack_valid`、`renameTrack_valid`、`putTrackMetadata_valid`、`putTrackExtras_valid`、`setTimeSigs_valid`、`truncateTrack_valid`、`attachPatches_valid`、`discardPatches_valid`、`takeDeadPatches_valid`、`applyBatches_valid`）。
@@ -213,13 +214,15 @@ lake exe neume_core
 20. 分窗必须守恒并包络音符；固定三拍切分是前后缀局部性的前提，不是“任意 tick 编辑只影响一窗”的无条件承诺。Pure-FP 抽象只保证完整输入与显式噪声下的可重放性，缓存命中正确性还必须满足 `CacheSound`。
 21. 公共实现成功执行必须精化调用方选定的语义关系；重新绑定事实不能绕过意图适用性检查。
 22. DAG 传播标记的是计算失效，不是意图失效。未标记结果复用要求图/计算函数不变、未标记输入相同且无隐藏依赖。
+23. Patch ID 以 Track 为作用域且永不复用；Patch 必须归属实际容器，repatch 使用新身份，Track ID 删除后不得同名重建。
+24. tempo 历史按 `editVersion` 读取完整快照；纯内容修改与删除 tempo 不得把旧 span 和当前元素表拼成伪历史。
 
 `Piece`、`Warp`、`Space`、`History`、`Workspace` 均不把证明字段揉进运行时数据；原始数据可独立构造/解析，合法性谓词（`Valid`）与定理在外部分离表达。
 
 ## 边界与未覆盖范围
 
 - Lean 类型层只接受规范化数学值；浮点、动态 struct、异常和 JSON 解码不是本内核语义。
-- ID 生成在 `Workspace`/`Command` 层抽象为纯函数 `PatchIdMinter`，底料摘要在 `Resolve` 层抽象为纯函数 `digest : Base → String`；具体编码策略由宿主实现决定。
+- ID 生成在 `Workspace`/`Command` 层抽象为纯函数 `PatchIdMinter`，默认唯一性仅限所属 Workspace 的 Track 内；跨 Workspace 引用须由宿主增加 Workspace 身份。底料摘要在 `Resolve` 层抽象为纯函数 `digest : Base → String`；具体编码策略由宿主实现决定。
 - D2 证明既定分窗语义下的重放/缓存等价，不证明分窗与整轨一次性渲染声学等价，也不证明实际 wall-clock 加速。
 - 不包含具体声库 G2P 词典、Pure-FP / ONNX 运行时、Neumu 并发调度与任务取消排队、Oi 图执行、音频 DSP/WAV 编码或持久化字节格式。
 - 检查是 Lean 场景及上游实现的抽样对照，不直接读取外部包中未发布的 conformance 向量文件。
