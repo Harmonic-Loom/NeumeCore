@@ -22,15 +22,6 @@ open NeumeCore.PinLifecycle
 -- 1. SplitNote 与 Melisma / D4 联动
 -- ============================================================
 
-theorem splitNotesList_produces_abutting_melisma_pair
-    (note : PinNote) (newId : ElemId) (atTick : Nat)
-    (hlt1 : note.startTick < atTick) (hlt2 : atTick < note.endTick) :
-    splitNotesList note.id newId atTick [note] =
-      .ok
-        [{ note with endTick := atTick },
-         { note with id := newId, startTick := atTick, melismaFlag := true }] := by
-  simp [splitNotesList, hlt1, hlt2]
-
 theorem splitNote_right_child_joins_group
     (note : PinNote) (newId : ElemId) (atTick : Nat) :
     let left : PinNote := { note with endTick := atTick }
@@ -159,30 +150,6 @@ theorem splitNote_correspondence_triggers_conflict
 -- 2. MergeNotes：内容原样、原生 transport 重定签并报告
 -- ============================================================
 
-theorem mergeNotes_into_preserves_content
-    (intoNote : PinNote) (absorbed : List ElemId) (mergedStart mergedEnd : Nat)
-    (notes : List PinNote) (hmem : intoNote ∈ notes)
-    (hnotin : intoNote.id ∉ absorbed) :
-    { intoNote with startTick := mergedStart, endTick := mergedEnd } ∈
-      mergeNotesList intoNote.id absorbed mergedStart mergedEnd notes := by
-  induction notes with
-  | nil => cases hmem
-  | cons n rest ih =>
-      simp only [List.mem_cons] at hmem
-      rcases hmem with rfl | hrest
-      · simp [mergeNotesList]
-      · by_cases heq : n.id = intoNote.id
-        · have : n.id == intoNote.id := decide_eq_true heq
-          simp only [mergeNotesList, this, ↓reduceIte, List.mem_cons]
-          by_cases habs : n.id ∈ absorbed
-          · exact False.elim (hnotin (heq ▸ habs))
-          · exact Or.inr (ih hrest)
-        · have hb : (n.id == intoNote.id) = false := beq_false_of_ne heq
-          simp only [mergeNotesList, hb]
-          by_cases habs : n.id ∈ absorbed
-          · simp [habs, ih hrest]
-          · simp [habs, ih hrest]
-
 /-- 单引用 ordinal 锚在仅含 `.merge` 的日志步上被原生 transport 重定向到 `into`。 -/
 theorem transportOrdinal_merge_redirects (into absorbedId : ElemId) (mergeIds absorbedTail : List ElemId)
     (space : Space ElemId) (hspace : space.ids = into :: absorbedTail)
@@ -197,35 +164,6 @@ theorem transportOrdinal_merge_redirects (into absorbedId : ElemId) (mergeIds ab
       [.merge (into :: mergeIds) into] = .ok (.ok [into]) := by
     simp [Transport.remapAll, Transport.remapRefs, Transport.mergeRefs, hmem]
   simp [hmap, Transport.finishOrdinal, Transport.firstMissing, hspace]
-
-theorem relocatePatches_preserves_length (into : ElemId) (absorbed : List ElemId)
-    (patches : List SvsPatch) :
-    (relocatePatches into absorbed patches).1.length = patches.length := by
-  induction patches with
-  | nil => rfl
-  | cons p rest ih =>
-      simp only [relocatePatches]
-      cases h : (relocatePatch into absorbed p).2 <;> simp [ih]
-
-theorem relocatePatches_moves_and_reports (into : ElemId) (absorbed : List ElemId)
-    (patches : List SvsPatch) (p : SvsPatch) (hp : p ∈ patches)
-    (habs : p.noteId ∈ absorbed) (hne : p.noteId ≠ into) :
-    p.retargetNote into ∈ (relocatePatches into absorbed patches).1 ∧
-    ({ patchId := p.pid, channel := p.pinChannel, fromNoteId := p.noteId, noteId := into } : MovedPin) ∈
-      (relocatePatches into absorbed patches).2 := by
-  induction patches with
-  | nil => cases hp
-  | cons q rest ih =>
-      simp only [List.mem_cons] at hp
-      rcases hp with rfl | hrest
-      · simp [relocatePatches, relocatePatch, habs, hne]
-      · rcases ih hrest with ⟨hp1, hp2⟩
-        simp only [relocatePatches]
-        cases hm : (relocatePatch into absorbed q).2 with
-        | none =>
-            exact ⟨List.mem_cons_of_mem _ hp1, hp2⟩
-        | some m =>
-            exact ⟨List.mem_cons_of_mem _ hp1, List.mem_cons_of_mem _ hp2⟩
 
 theorem planMerge_relocates_absorbed_pins_and_reports
     (ws : SvsWorkspace) (track : SvsTrack) (trackId : TrackId) (into : ElemId)
@@ -293,34 +231,27 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
   refine ⟨issue, ?_, rfl⟩
   simp [adjudicateOne, hnotOut, hsem, hch, hdescOk, hbase, hbeq, issue]
 
+/-- 合并后两条同通道 pin 都落到 `into`：若其中一条是 `modelOutputV1`，`Lower` 必须拒绝。 -/
 theorem mergeNotes_relocated_output_collision_triggers_ambiguous
     (notes : List PinNote) (p1 p2 : SvsPatch) (l1 l2 : LoweredPayload)
-    (into : ElemId) (absorbed : List ElemId)
+    (into : ElemId)
     (hch : p1.pinChannel = p2.pinChannel)
-    (hp1 : p1.noteId = into) (hp2 : p2.noteId ∈ absorbed) (hnote2 : p2.noteId ≠ "")
-    (_hp1Out : p1.payload.isModelOutput = true ∨ p2.payload.isModelOutput = true)
     (r1 r2 : ResolvedPin)
-    (hr1 : r1 = { patchId := p1.pid, channel := p1.pinChannel, noteId := (relocatePatch into absorbed p1).1.noteId,
-                  descriptor := describe p1.payload.schema, baseDigest := p1.baseDigest, payload := p1.payload })
-    (hr2 : r2 = { patchId := p2.pid, channel := p2.pinChannel, noteId := (relocatePatch into absorbed p2).1.noteId,
-                  descriptor := describe p2.payload.schema, baseDigest := p2.baseDigest, payload := p2.payload })
+    (hr1 : r1 = { patchId := p1.pid, channel := p1.pinChannel, noteId := into,
+                  descriptor := describe p1.payload.schema, baseDigest := p1.baseDigest,
+                  payload := p1.payload })
+    (hr2 : r2 = { patchId := p2.pid, channel := p2.pinChannel, noteId := into,
+                  descriptor := describe p2.payload.schema, baseDigest := p2.baseDigest,
+                  payload := p2.payload })
     (hl1 : lowerOne notes (membershipsOf notes) r1 = .ok l1)
     (hl2 : lowerOne notes (membershipsOf notes) r2 = .ok l2)
     (hlOut : l1.isModelOutput = true ∨ l2.isModelOutput = true) :
     lower [r1, r2] notes = .error (.ambiguousOutputPins p2.pinChannel into) := by
-  have hn1 : (relocatePatch into absorbed p1).1.noteId = into := by
-    simp [relocatePatch, hp1]
-  have hn2 : (relocatePatch into absorbed p2).1.noteId = into := by
-    by_cases hsame : p2.noteId = into
-    · simp [relocatePatch, hsame]
-    · simp only [relocatePatch, hp2, hsame, ne_eq, not_false_eq_true]
-      exact EditPatch.retargetNote_noteId into p2 hnote2
-  have hsameNote : r1.noteId = r2.noteId := by
-    rw [hr1, hr2, hn1, hn2]
-  have hr2Note : r2.noteId = into := by rw [hr2, hn2]
+  have hsameNote : r1.noteId = r2.noteId := by rw [hr1, hr2]
   have hrch : r1.channel = r2.channel := by rw [hr1, hr2]; exact hch
   have hr2ch : r2.channel = p2.pinChannel := by rw [hr2]
-  rw [← hr2ch, ← hr2Note]
+  have hr2note : r2.noteId = into := by rw [hr2]
+  rw [← hr2ch, ← hr2note]
   exact lower_rejects_ambiguous_output_pins notes r1 r2 l1 l2 hrch hsameNote hl1 hl2 hlOut
 
 -- ============================================================
@@ -339,16 +270,6 @@ theorem transport_remapRefs_delete_kills (noteId : ElemId) (refs : List ElemId)
       .ok (.undefined (.deleted noteId)) := by
   simp [Transport.remapRefs, hmem]
 
-private theorem mem_insertSortedNote_self (note : PinNote) (notes : List PinNote) :
-    note ∈ insertSortedNote note notes := by
-  induction notes with
-  | nil => simp [insertSortedNote]
-  | cons cur rest ih =>
-      simp only [insertSortedNote]
-      by_cases h : pinNoteLe note cur
-      · simp [h]
-      · simp [h, ih]
-
 /-- 跨轨拖动生成的目标音符副本清除 `melismaFlag` 且保留内容字段。 -/
 theorem planDrag_copied_note_clears_melisma
     (ws : SvsWorkspace) (fromTrack toTrack : SvsTrack) (fromTrackId toTrackId : TrackId)
@@ -362,7 +283,6 @@ theorem planDrag_copied_note_clears_melisma
       copied =
         { id := newId, startTick := s, endTick := e, pitch := srcNote.pitch,
           lyric := srcNote.lyric, explicitPhonemes := srcNote.explicitPhonemes, melismaFlag := false } ∧
-      copied ∈ insertSortedNote copied toTrack.notes ∧
       cmd = .batch
         [(fromTrackId, [.delete noteId],
           { elements := [(noteId, .delete)], spanSnapshot := [(noteId, .delete)] }),
@@ -380,7 +300,7 @@ theorem planDrag_copied_note_clears_melisma
       subst hEq
       split at hplan <;> try cases hplan
       split at hplan <;> try cases hplan
-      exact ⟨_, rfl, mem_insertSortedNote_self _ _, rfl⟩
+      exact ⟨_, rfl, rfl⟩
   · cases hplan
 
 -- ============================================================

@@ -60,7 +60,7 @@ inductive GestureFailure where
   deriving Repr, DecidableEq
 
 -- ============================================================
--- 2. 纯列表与报告结构
+-- 2. 报告结构与相邻性查询
 -- ============================================================
 
 structure MovedPin where
@@ -80,27 +80,7 @@ inductive GestureReport where
   | drag
   deriving Repr, DecidableEq
 
-/-- 拆分后的音符列表：左子继承原 id，右子自动获得 melisma 旗标。 -/
-def splitNotesList (noteId newId : ElemId) (atTick : Nat) :
-    List PinNote → Except GestureError (List PinNote)
-  | [] => .error (.unknownNote noteId)
-  | n :: rest =>
-      if n.id == noteId then
-        if n.startTick < atTick && atTick < n.endTick then
-          let left : PinNote := { n with endTick := atTick }
-          let right : PinNote :=
-            { n with
-              id := newId
-              startTick := atTick
-              melismaFlag := true }
-          .ok (left :: right :: rest)
-        else
-          .error (.invalidSplitPoint atTick n.startTick n.endTick)
-      else
-        match splitNotesList noteId newId atTick rest with
-        | .ok tail => .ok (n :: tail)
-        | .error err => .error err
-
+/-- 判断 `ids` 是否为 `seq` 的前缀。 -/
 def isPrefixIds : List ElemId → List ElemId → Bool
   | [], _ => true
   | _ :: _, [] => false
@@ -119,49 +99,8 @@ def maxNat : List Nat → Nat
   | [] => 0
   | x :: rest => rest.foldl Nat.max x
 
-def mergeNotesList (into : ElemId) (absorbed : List ElemId) (mergedStart mergedEnd : Nat) :
-    List PinNote → List PinNote
-  | [] => []
-  | n :: rest =>
-      if n.id == into then
-        { n with startTick := mergedStart, endTick := mergedEnd } ::
-          mergeNotesList into absorbed mergedStart mergedEnd rest
-      else if n.id ∈ absorbed then
-        mergeNotesList into absorbed mergedStart mergedEnd rest
-      else
-        n :: mergeNotesList into absorbed mergedStart mergedEnd rest
-
-/-- Tamale Merge 锚重定签：被吸收音符的 pin 重指向 `into`，绝不静默吞掉。 -/
-def relocatePatch (into : ElemId) (absorbed : List ElemId) (patch : SvsPatch) :
-    SvsPatch × Option MovedPin :=
-  if patch.noteId ∈ absorbed && patch.noteId ≠ into then
-    let moved : MovedPin :=
-      { patchId := patch.pid
-        channel := patch.pinChannel
-        fromNoteId := patch.noteId
-        noteId := into }
-    (patch.retargetNote into, some moved)
-  else
-    (patch, none)
-
-def relocatePatches (into : ElemId) (absorbed : List ElemId) :
-    List SvsPatch → List SvsPatch × List MovedPin
-  | [] => ([], [])
-  | p :: rest =>
-      let (p', m?) := relocatePatch into absorbed p
-      let (tailPatches, tailMoved) := relocatePatches into absorbed rest
-      match m? with
-      | some m => (p' :: tailPatches, m :: tailMoved)
-      | none => (p' :: tailPatches, tailMoved)
-
 def spansOverlap (s1 e1 s2 e2 : Nat) : Bool :=
   decide (s1 < e2 ∧ s2 < e1)
-
-def insertSortedNote (note : PinNote) : List PinNote → List PinNote
-  | [] => [note]
-  | cur :: rest =>
-      if pinNoteLe note cur then note :: cur :: rest
-      else cur :: insertSortedNote note rest
 
 /-- 计算在按时间有序的 `space.ids` 中插入新音符时应跟随的前驱 ID。 -/
 def insertionAfter (copied : PinNote) (track : SvsTrack) : Option ElemId :=
