@@ -74,6 +74,6 @@ CI（`.github/workflows/ci.yml`）会在每次 `push` / `pull_request` 到 `deve
 
 ## 分支保护的现状
 
-- 当前远程仓库（`Harmonic-Loom/NeumeCore`）为**私有仓库**，且因项目具有试验性，**不采取 Harmonic-Loom 组织禁止直推 `develop` / `main` 的约束**。
+- 当前远程仓库（`Harmonic-Loom/NeumeCore`）具有试验性，**不采取 Harmonic-Loom 组织禁止直推 `develop` / `main` 的约束**。
 - 本地钩子 `scripts/hooks/pre-push` 已放行 `develop` 与 `main` 的直接推送；`.github/workflows/policy.yml` 亦已将来源分支检查降级为提示（非阻断）。
 - 服务端 ruleset 脚本 `scripts/setup-branch-protection.ps1` 现默认**不启用**强制 PR 准入（仅保护防误删与防强推，允许直接 push）；仅在未来项目退出试验期且显式传入 `-EnforceOrgPolicy` 时才按 Harmonic-Loom 组织规范恢复 PR 拦截。
