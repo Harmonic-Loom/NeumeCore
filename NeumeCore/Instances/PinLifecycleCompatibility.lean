@@ -10,35 +10,37 @@ namespace NeumeCore.PinLifecycle
 
 def checkedProbeReference (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
-    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput) :
+    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
+    (extras : SvsExtras := {}) :
     CheckOutcome :=
   let staticIssues :=
     patches.filterMap fun p =>
-      if p.anchorAligned then none
+      if p.alignedIn space then none
       else some
         { stage := .static
           trackId := trackId
-          patchId := some p.id
+          patchId := some p.pid
           noteId := some p.noteId
-          channel := some p.channel
+          channel := p.pinChannel?
           reason := .staticTransportFailed (.discarded "unaligned") }
   if !staticIssues.isEmpty then
     .failed staticIssues
   else
-    match resolvePins trackId patches with
+    match resolvePins trackId patches extras with
     | .error issue => .failed [issue]
     | .ok resolved =>
         match loweredPins caps notes resolved legacyChecked with
         | .error err =>
             let pinIssue : CheckIssue :=
               { stage := .pin, trackId := trackId, reason := err }
-            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches
+            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches extras
             .failed (pinIssue :: idIssues)
         | .ok pins =>
             let modelIssues :=
               probe.modelErrors.map fun msg =>
                 { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
-            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches
+            let idIssues := adjudicate digest trackId notes voicebankDigest phonologyDigest patches extras
             let all := modelIssues ++ idIssues
             if all.isEmpty then .passed pins else .failed all
 
@@ -46,14 +48,16 @@ def checkedProbeReference (digest : PinBase → String) (caps : RuntimeCapabilit
 /-- 所有输入上，新入口与迁移前编排逐值相等（包括条目顺序和失败优先级）。 -/
 theorem checkedProbe_eq_reference (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput) :
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe =
-      checkedProbeReference digest caps trackId notes vb ph patches legacyChecked probe := by
+    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
+    (extras : SvsExtras := {}) :
+    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras =
+      checkedProbeReference digest caps trackId notes vb ph patches legacyChecked probe space extras := by
   unfold checkedProbe checkedProbeReference checkedProbeStages Generic.runCheckPipeline
   dsimp only
   split
   · rfl
-  · cases hr : resolvePins trackId patches with
+  · cases hr : resolvePins trackId patches extras with
     | error issue => rfl
     | ok resolved =>
         dsimp only
@@ -66,10 +70,12 @@ theorem checkedProbe_eq_reference (digest : PinBase → String) (caps : RuntimeC
 /-- 现有入口直接复用公共成功契约，不重证一份独立的控制流性质。 -/
 theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
     (caps : RuntimeCapabilities) (trackId : TrackId) (notes : List PinNote)
-    (vb ph : Option String) (patches : List TrackPatch) (legacyChecked : LoweredPins)
-    (probe : ProbeInput) (pins : LoweredPins) :
-    let stages := checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe = .passed pins ↔
+    (vb ph : Option String) (patches : List SvsPatch) (legacyChecked : LoweredPins)
+    (probe : ProbeInput) (pins : LoweredPins)
+    (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
+    (extras : SvsExtras := {}) :
+    let stages := checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras
+    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .passed pins ↔
       stages.staticIssues () = [] ∧ ∃ resolved,
         stages.resolve () = .ok resolved ∧ stages.lower resolved = .ok pins ∧
         stages.modelIssues pins = [] ∧ stages.identityIssues () = [] := by
@@ -77,37 +83,37 @@ theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
   rw [← Generic.pipeline_passed_iff]
   unfold checkedProbe
   cases Generic.runCheckPipeline
-    (checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe) <;>
+    (checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras) <;>
     simp [Generic.PipelineOutcome.fold]
 
 theorem planRepatchAux_eq_generic {Ph : Type} (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (np : NotePhonemes Ph) (targets : List (TrackPatch × String))
-    (discards : List String) (attaches : List TrackPatch) (results : List RepatchItemResult) :
-    let batch := Generic.planReplacementsAux (repatchPolicy digest trackId notes vb ph np)
+    (np : NotePhonemes Ph) (targets : List (SvsPatch × String))
+    (discards : List String) (attaches : List SvsPatch) (results : List RepatchItemResult)
+    (extras : SvsExtras := {}) :
+    let batch := Generic.planReplacementsAux (repatchPolicy digest trackId notes vb ph np extras)
       discards attaches results targets
-    planRepatchAux digest trackId notes vb ph np discards attaches results targets =
+    planRepatchAux digest trackId notes vb ph np discards attaches results extras targets =
       ⟨batch.discards, batch.attaches, batch.reports⟩ := by
   induction targets generalizing discards attaches results with
   | nil => rfl
   | cons target rest ih =>
       rcases target with ⟨patch, newId⟩
-      cases he : planRepatchOne digest trackId notes vb ph np patch newId with
+      cases he : planRepatchOne digest trackId notes vb ph np patch newId extras with
       | error err =>
           simpa [planRepatchAux, Generic.planReplacementsAux, repatchPolicy, he] using
-            ih discards attaches (⟨patch.id, .degraded err⟩ :: results)
+            ih discards attaches (⟨patch.pid, .degraded err⟩ :: results)
       | ok candidate =>
           rcases candidate with ⟨replacement, redirected⟩
           simpa [planRepatchAux, Generic.planReplacementsAux, repatchPolicy, he] using
-            ih (patch.id :: discards) (replacement :: attaches)
-              (⟨patch.id, .repatched redirected⟩ :: results)
+            ih (patch.pid :: discards) (replacement :: attaches)
+              (⟨patch.pid, .repatched redirected⟩ :: results)
 
 theorem planRepatch_eq_reference {Ph : Type} (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (np : NotePhonemes Ph) (targets : List (TrackPatch × String)) :
-    planRepatch digest trackId notes vb ph np targets =
-      planRepatchAux digest trackId notes vb ph np [] [] [] targets := by
-  exact (planRepatchAux_eq_generic digest trackId notes vb ph np targets [] [] []).symm
+    (np : NotePhonemes Ph) (targets : List (SvsPatch × String)) (extras : SvsExtras := {}) :
+    planRepatch digest trackId notes vb ph np targets extras =
+      planRepatchAux digest trackId notes vb ph np [] [] [] extras targets := by
+  exact (planRepatchAux_eq_generic digest trackId notes vb ph np targets [] [] [] extras).symm
 
 end NeumeCore.PinLifecycle
-

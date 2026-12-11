@@ -17,15 +17,21 @@
 ## 2. 文件与依赖
 
 ```text
-Generic/Protocol.lean                 公共关系、实现、观测能力、依赖检查
+Generic/Protocol.lean                 公共关系、实现、观测能力、依赖检查、单调 GenerationPolicy
 Generic/ProtocolLaws.lean             顺序精化、执行/观测组合、非干扰性
-Generic/DependencyGraph.lean          固定有限 DAG、失效传播、纯求值
-Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受影响结果保持
+Generic/DependencyGraph.lean          固定有限 DAG、失效传播、递归参考求值与单遍拓扑求值
+Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受影响结果保持、单遍求值等价
+Generic/Artifact.lean                 候选产物与已验证产物、验证门禁提升及充要条件
+Generic/StageGraph.lean               多阶段链（含独立 Result 节点）与事实投影计算视图
+Generic/StageGraphLaws.lean           链式 DAG 与顺序语义等价、前缀事实保持
+Generic/CheckEngine.lean              与 Workspace 解耦的两阶段检查引擎
+Generic/ContentCache.lean             内容寻址 BlobRef / StepKey / CacheState 与 dehydrate/hydrate/cachedRun
+Generic/ContentCacheLaws.lean         缓存新鲜性等价、二次命中、上游复用与缺失吵闹重算
                   ↑
 Instances/BodyModel*.lean             无音符的资源约束主体，两种内部表示
 Instances/ScoreAdapter*.lean          现有 scoreRegionV1 身份检查适配
                   ↑
-Checks/GenericChecks.lean             43 项可执行场景
+Checks/GenericChecks.lean             61 项可执行场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是
@@ -85,9 +91,10 @@ Checks/GenericChecks.lean             43 项可执行场景
 - 未直接标记的外部输入相同；
 - 节点函数只能读取自己的输入与声明的父节点结果，没有隐藏依赖。
 
-算法是便于证明的递归参考实现，不保证线性复杂度；共享子图可能被重复访问。
-缓存与拓扑遍历优化可后续通过等价证明接入。图的动态修改、条件依赖和并发调度不在本阶段。
-联合求解器可以作为一个节点，但其内部正确性需要自己的契约和证明。
+`evaluate` 是便于证明的良基递归参考实现，不保证线性复杂度；共享子图可能被重复访问。
+`evaluateAll` 按节点拓扑序单遍求值并写入数组，共享子图只求值一次；
+`evaluateAll_eq_evaluate` 证明二者在任意节点上逐点等价，宿主可自由替换执行器而不改变语义。
+图的动态修改、条件依赖和并发调度不在本阶段。联合求解器可以作为一个节点，但其内部正确性需要自己的契约和证明。
 
 ## 6. 两类实例实际说明了什么
 
@@ -118,13 +125,13 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 | --- | --- | --- |
 | History 的状态/命令参数化与重放契约 | 可复用的编辑能力 | 接入通用干预提交；不强迫本体状态等于工程状态 |
 | Warp、Space、Anchor | 时间线与稳定身份能力 | 保留为可选能力，不要求任意主体状态都能降成区间 |
-| Resolve 的两阶段检查与聚合 | 当前通用编辑检查策略 | 抽离 Workspace 依赖，保持原有失败与聚合行为 |
+| Resolve 的两阶段检查与聚合 | 通用检查引擎 `Generic/CheckEngine` + SVS 通道适配 | 已抽离 `Workspace` 依赖，保持原有失败与聚合行为 |
 | Syllable、PhonologyRef | 当前 SVS 表示 | 留在领域实例中 |
 | 三拍分窗、空白归属 | 当前渲染策略 | 留在策略实例中 |
 | scoreRegionV1 | 当前 SVS 身份规则 | 已有公共检查适配；仍需接入完整生命周期 |
-| legacy/v2 schema、世代迁移 | 当前格式演进策略 | 保留兼容行为，不进入公共主体协议 |
+| legacy/v2 schema、世代迁移 | 单调世代规则已下沉 `GenerationPolicy`；schema 集留在 SVS | 保留兼容行为，不进入公共主体协议 |
 | Duration → Pitch → Result | 公共 DAG 上的当前输出实例 | 已证明与 Cascade 及原入口等价；领域策略在 `SVS/OutputPipeline` |
-| 拆分/合并/跨轨拖动 | 当前编辑手势 | 后续复用通用提交/撤销契约，保留领域特有降级 |
+| 拆分/合并/跨轨拖动 | 统一 `SvsWorkspace` 上的手势规划器 | 已编译为标准 `Command.batch` 并复用通用提交/撤销契约，保留领域特有降级 |
 
 ### 第二阶段：已接入真实入口
 
@@ -179,14 +186,39 @@ SVS 数据与投影位于 `SVS/OutputCore`；时长/音高生产者、通道切�
 标记仍表示保守的复用依据失效，不保证结果数值必变。事实使用精确相等比较；这里没有选择
 摘要算法、实现缓存存储、自动分析宿主读取集合或修改 Oi/Python 执行路径。
 
+### 第五阶段：候选/已验证产物与通用多阶段链
+
+- `Generic/Artifact` 将计算刚产生的 `Candidate`（可附带问题列表）与通过验证门禁的 `Verified`
+  分开。`verify_ok_iff` / `verify_error_iff` 给出提升的充要条件；带问题的候选绝不会被当作
+  已验证产物交给下游或写入已验证缓存。运行数据不内嵌证明字段，与全仓风格一致。
+- `Generic/StageGraph` 将任意固定数量的计算阶段与独立 `Result` 节点组成 `0 → 1 → … → stages`
+  的 DAG，每个节点独立声明事实投影、候选生成与验证门禁。`StageSpec.view` 直接复用
+  `ComputationView`，`view_run_eq_run` / `evaluate_host_eq_run` 证明链式 DAG 与顺序递归语义一致，
+  `run_unaffected` / `run_eq_of_project_eq` 保证未受影响前缀的已验证成果可直接复用。
+  整个模块不导入任何 SVS 类型，领域阶段与降级策略仍由实例定义。
+- `DependencyGraph.evaluateAll` 提供单遍拓扑求值，`evaluateAll_eq_evaluate` 证明其与参考
+  递归求值逐点等价，共享子图不再重复计算。
+
+### 第六阶段：通用内容寻址缓存与 SVS 统一状态模型
+
+- `Generic/ContentCache` 参考 Pure-FP Runner 的内容寻址思路，定义 `BlobRef`、`StepKey`
+  （阶段 + 事实摘要 + 实现版本）、`CacheState` 与 `CachePolicy`。`cachedStep` 命中时直接返回已验证产物，
+  未命中或 blob 被驱逐时吵闹地回退到新鲜计算；`cachedRun_upTo_k` / `cachedRun_spec` 证明前 `k` 阶段缓存结果
+  与新鲜运行逐值一致，`unaffected_stage_hit` 保证未受影响阶段复用上游已验证成果。
+- `Generic/CheckEngine` 从 `Editing/Resolve` 抽出两阶段检查引擎，`Resolve` 仅实例化通道参数并导出兼容名称；
+  `GenerationPolicy` 从 `Pin.canReplace` 下沉至 `Generic/Protocol`。
+- `SVS/Workspace` 将原先分散在 `PinLifecycle`（旧 `TrackPatch` / `PinHistory`）与 `Gestures`
+  （旧 `ScoreTrack` / `MultiTrackState` / `GestureHistory`）的平行状态统一收敛到 `SvsWorkspace`。
+  三类手势编译为标准 `SvsCommand.batch`，合并与跨轨拖动直接利用原生 `Transport` 完成 pin 重定向与判死，
+  删除的兼容结构不再保留，历史单边与一步撤销直接复用 `Command.executeReplay` 的通用契约。
+
 ### 后续边界
 
-当前图只描述两个阶段，Result 是返回值而非独立模型节点。完整 Cascade 策略作为显式输入
-传给两个节点，因此更换策略时不能直接声称上游输入不变；该兼容实例尚未适配计算事实投影，
+原两阶段 `CascadeGraph` 兼容实例保持冻结，Result 仍是 `finish` 的返回值而非独立节点；
+后续可将 SVS 输出适配迁移到 `StageSpec`（拆出 Duration / Pitch / Result 节点及候选/已验证门禁），
 具体运行时的投影与缓存键仍由适配方定义，不作为公共阶段协议。
 这里的失效检查验证声明图的传播，不是已经实现了宿主编辑事件到变化集合的自动映射。
-候选状态与已验证成果的区分、不同模型的领域适配、动态图、生产执行器与并发协议仍未完成。
-Resolve 的 Workspace 依赖以及旧领域枚举也未在本阶段改动。
+不同模型的领域适配、动态图、条件依赖、生产执行器与并发协议仍未完成。
 
 ## 8. 验收
 
@@ -198,6 +230,8 @@ lake exe neume_core
 第一阶段新增 20 条公开定理和 20 项检查；第二阶段公开定理净增 19 条，检查新增 11 项。
 第三阶段新增 2 条公开定理和 5 项检查。
 第四阶段新增 7 条公开定理和 7 项检查。
-当前工程为 435 条公开定理，全部检查合计 487 项。
+第五阶段新增 18 条公开定理和 12 项检查。
+第六阶段新增通用内容寻址缓存 6 项检查。
+当前工程为 492 条公开定理，全部检查合计 505 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

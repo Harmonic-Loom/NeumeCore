@@ -5,6 +5,8 @@ import NeumeCore.Generic.CheckPipelineLaws
 import NeumeCore.Generic.RepatchLaws
 import NeumeCore.Generic.CascadeLaws
 import NeumeCore.Generic.CascadeGraphLaws
+import NeumeCore.Generic.StageGraphLaws
+import NeumeCore.Generic.ContentCacheLaws
 import NeumeCore.Instances.ComputationExamples
 
 set_option autoImplicit false
@@ -12,6 +14,20 @@ set_option autoImplicit false
 namespace NeumeCore.GenericChecks
 
 open NeumeCore.Generic NeumeCore.Instances
+
+private instance {ε α : Type} [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
+  | .ok left, .ok right =>
+      if heq : left = right then
+        isTrue (by subst heq; rfl)
+      else
+        isFalse (by intro h; cases h; exact heq rfl)
+  | .error left, .error right =>
+      if heq : left = right then
+        isTrue (by subst heq; rfl)
+      else
+        isFalse (by intro h; cases h; exact heq rfl)
+  | .ok _, .error _ => isFalse (by intro h; cases h)
+  | .error _, .ok _ => isFalse (by intro h; cases h)
 
 private def assertEqual {α : Type} [Repr α] [DecidableEq α]
     (name : String) (actual expected : α) : IO Unit := do
@@ -61,6 +77,45 @@ private def flags (changed : Fin 5 → Bool) : List Bool :=
 
 private def totals (inputs : Fin 5 → Nat) : List Nat :=
   (List.finRange 5).map (evaluate diamond inputs (fun _ input parents => input + parents.sum))
+
+private structure PipeContext where
+  base : Nat
+  factor : Nat
+  offset : Nat
+  strict : Bool
+  deriving Repr, DecidableEq
+
+private inductive PipeFacts where
+  | base (n : Nat)
+  | factor (n : Nat)
+  | output (offset : Nat) (strict : Bool)
+  deriving Repr, DecidableEq
+
+/-- 非领域链式算例：0 计算 `2 * base`，1 计算 `prev * factor`，
+2（Result 节点）计算 `prev + offset` 并按 `strict` 标记过大候选；门禁另拒绝 `> 100`。 -/
+private def pipeSpec : StageSpec 2 PipeContext PipeFacts Nat String where
+  project ctx node :=
+    if node.val = 0 then .base ctx.base
+    else if node.val = 1 then .factor ctx.factor
+    else .output ctx.offset ctx.strict
+  produce node fact parents :=
+    if node.val = 0 then
+      match fact with
+      | .base n => ⟨n * 2, []⟩
+      | _ => ⟨0, ["badFacts"]⟩
+    else
+      match parents, fact with
+      | [.ok prev], .factor f => ⟨prev.value * f, []⟩
+      | [.ok prev], .output offset strict =>
+          ⟨prev.value + offset, if strict && prev.value + offset > 20 then ["tooLarge"] else []⟩
+      | [.error errs], _ => ⟨0, errs⟩
+      | _, _ => ⟨0, ["badParent"]⟩
+  check node value :=
+    if node.val = 2 && value > 100 then ["overflow"] else []
+
+private def pipeFlags (before after : PipeContext) : List Bool :=
+  (List.finRange (stageChain 2).size).map
+    (affected (stageChain 2) (pipeSpec.view.changed before after))
 
 def run : IO Unit := do
   let target : ScoreAdapter.Target := ("track", "note")
@@ -215,6 +270,85 @@ def run : IO Unit := do
     ((List.finRange ComputationExamples.graph.size).map
       (evaluate ComputationExamples.graph (fun _ => bodyNext) ComputationExamples.bodyHost))
     [9, 9, 10]
-  IO.println "All 43 NeumeCore Generic checks passed."
+
+  assertEqual "GA44 clean candidate promotes to verified"
+    (Candidate.promote ⟨7, []⟩ : Except (List String) (Verified Nat)) (.ok ⟨7⟩)
+  assertEqual "GA45 conflicted candidate is never promoted to verified"
+    (Candidate.promote ⟨7, ["conflict"]⟩ : Except (List String) (Verified Nat))
+    (.error ["conflict"])
+  assertEqual "GA46 gate check can reject an otherwise clean candidate"
+    (Candidate.verify (fun n => if n > 10 then ["tooBig"] else []) ⟨12, []⟩)
+    (.error ["tooBig"] : Except (List String) (Verified Nat))
+  let ctx0 : PipeContext := ⟨3, 4, 2, false⟩
+  assertEqual "GA47 three-node stage chain computes final Result through verified parents"
+    (pipeSpec.result ctx0) (.ok ⟨26⟩)
+  assertEqual "GA48 sequential reference and DAG view agree on every node"
+    ((List.finRange (stageChain 2).size).map (pipeSpec.run ctx0),
+      (List.finRange (stageChain 2).size).map (pipeSpec.view.run ctx0))
+    ([.ok ⟨6⟩, .ok ⟨24⟩, .ok ⟨26⟩], [.ok ⟨6⟩, .ok ⟨24⟩, .ok ⟨26⟩])
+  let ctxOffset := { ctx0 with offset := 5 }
+  assertEqual "GA49 result-only fact edit invalidates only the Result node"
+    (pipeFlags ctx0 ctxOffset, pipeSpec.result ctx0, pipeSpec.result ctxOffset)
+    ([false, false, true], .ok ⟨26⟩, .ok ⟨29⟩)
+  assertEqual "GA50 upstream verified artifacts are reused when only Result facts change"
+    (decide (pipeSpec.run ctx0 ⟨1, by decide⟩ = pipeSpec.run ctxOffset ⟨1, by decide⟩),
+      decide (pipeSpec.run ctx0 ⟨0, by decide⟩ = pipeSpec.run ctxOffset ⟨0, by decide⟩))
+    (true, true)
+  let ctxFactor := { ctx0 with factor := 5 }
+  assertEqual "GA51 middle-stage fact edit preserves stage zero and recomputes downstream"
+    (pipeFlags ctx0 ctxFactor, pipeSpec.run ctxFactor ⟨0, by decide⟩, pipeSpec.result ctxFactor)
+    ([false, true, true], .ok ⟨6⟩, .ok ⟨32⟩)
+  assertEqual "GA52 strict Result candidate is rejected without invalidating verified upstream"
+    (pipeFlags ctx0 { ctx0 with strict := true },
+      pipeSpec.run { ctx0 with strict := true } ⟨1, by decide⟩,
+      pipeSpec.result { ctx0 with strict := true })
+    ([false, false, true], .ok ⟨24⟩, .error ["tooLarge"])
+  assertEqual "GA53 overflow candidate is rejected by the result verification gate"
+    (pipeSpec.result { ctx0 with base := 20 }) (.error ["overflow"] : StageOutcome Nat String)
+  let diamondInputs : Fin 5 → Nat := fun n => if n.val = 0 then 10 else n.val + 1
+  assertEqual "GA54 single-pass topological evaluation agrees with recursive evaluate on diamond"
+    ((evaluateAll diamond diamondInputs (fun _ input parents => input + parents.sum)).toList,
+      totals diamondInputs)
+    ([10, 12, 13, 29, 5], [10, 12, 13, 29, 5])
+  assertEqual "GA55 single-pass topological evaluation agrees with stage view on chain"
+    (evaluateAll (stageChain 2) (fun _ => ctx0) pipeSpec.host).toList
+    [.ok ⟨6⟩, .ok ⟨24⟩, .ok ⟨26⟩]
+
+  let pipeFactsDigest : PipeFacts → Nat
+    | .base n => 3 * n
+    | .factor n => 3 * n + 1
+    | .output offset strict => 1000 + 3 * offset + (if strict then 2 else 0)
+  let pipePolicy : CachePolicy 2 PipeContext PipeFacts Nat String Nat Nat :=
+    { implId := fun n => s!"v1:stage{n.val}"
+      digestFacts := pipeFactsDigest
+      digestValue := id
+      digestIssues := fun errs => 100 + errs.length
+      projectOpts := fun ctx n => if n.val = 1 then ctx.factor else 0
+      digestOpts := id }
+  let emptyCache : CacheState Nat Nat String := { storeId := "s1" }
+  let firstRun := cachedRun pipeSpec pipePolicy ctx0 ⟨2, by decide⟩ emptyCache
+  assertEqual "GA56 first cached run matches fresh result and reports a miss"
+    (firstRun.1, firstRun.2.2) (.ok ⟨26⟩, false)
+  let secondRun := cachedRun pipeSpec pipePolicy ctx0 ⟨2, by decide⟩ firstRun.2.1
+  assertEqual "GA57 second cached run on identical context hits the cache"
+    (secondRun.1, secondRun.2.2) (.ok ⟨26⟩, true)
+  assertEqual "GA58 result-only fact edit reuses verified upstream via cache hit"
+    (cachedRun pipeSpec pipePolicy ctxOffset ⟨1, by decide⟩ firstRun.2.1 |>.2.2,
+      cachedRun pipeSpec pipePolicy ctxOffset ⟨2, by decide⟩ firstRun.2.1 |>.1)
+    (true, .ok ⟨29⟩)
+  assertEqual "GA59 middle-stage fact edit keeps stage zero cached but recomputes result"
+    (cachedRun pipeSpec pipePolicy ctxFactor ⟨0, by decide⟩ firstRun.2.1 |>.2.2,
+      cachedRun pipeSpec pipePolicy ctxFactor ⟨2, by decide⟩ firstRun.2.1 |>.1)
+    (true, .ok ⟨32⟩)
+  let evicted : CacheState Nat Nat String :=
+    { firstRun.2.1 with blobs := { entries := firstRun.2.1.blobs.entries.filter (fun e => e.1 != 24) } }
+  assertEqual "GA60 evicted upstream blob forces loud miss and recomputes from intact inputs"
+    (cachedRun pipeSpec pipePolicy ctx0 ⟨1, by decide⟩ evicted |>.2.2,
+      cachedRun pipeSpec pipePolicy ctx0 ⟨1, by decide⟩ evicted |>.1)
+    (false, .ok ⟨24⟩)
+  let v2Policy := { pipePolicy with implId := fun n => s!"v2:stage{n.val}" }
+  assertEqual "GA61 model implementation version change bypasses stale cache"
+    (cachedRun pipeSpec v2Policy ctx0 ⟨2, by decide⟩ firstRun.2.1 |>.2.2) false
+  IO.println "All 61 NeumeCore Generic checks passed."
 
 end NeumeCore.GenericChecks

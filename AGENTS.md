@@ -19,8 +19,8 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 ## 1. 30 秒建立信任
 
 ```bash
-lake build            # 233 jobs，0 warning
-lake exe neume_core   # All 487 NeumeCore checks passed
+lake build            # 254 jobs，0 warning
+lake exe neume_core   # All 505 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -41,12 +41,12 @@ lake exe neume_core   # All 487 NeumeCore checks passed
 | **L2 宿主接口** | `WarpProvider.lean` | `tick` 与 `frame` 两套坐标系如何互相穿越而不漂移？ |
 | **L3 编辑历史** | `History.lean`、`Track.lean`、`Workspace.lean`、`Command.lean`、`Resolve.lean` | 撤销树如何分叉与压缩？检查为什么分两阶段？ |
 | **L4 语音学** | `Syllable.lean`、`Windowing.lean`、`PhonologyRef.lean` | melisma 组如何派生？窗口如何切？音素引用为何能跨编辑存活？ |
-| **L5 干预与输出** | `Pin.lean`、`PinLifecycle.lean`、`Output.lean` | pin 的身份底料由什么决定？哪些编辑必须让它失效？ |
-| **L6 运行时与手势** | `RuntimeSpec.lean`、`Gestures.lean` | 渲染任务有哪些状态？手势失败如何降级且保持可撤销？ |
+| **L5 干预与输出** | `SVS/Workspace.lean`、`Pin.lean`、`PinLifecycle.lean`、`Output.lean` | 统一 `SvsWorkspace` 如何组织音符与 pin？pin 的身份底料由什么决定？ |
+| **L6 运行时与手势** | `RuntimeSpec.lean`、`Gestures.lean` | 渲染任务有哪些状态？手势如何编译为标准命令且保持可撤销？ |
 
 依赖是**单向**的：L0 → L1 → L2 → … → L6。逆序引用（例如在 `Coord.lean` 里 import `Pin.lean`）视为设计错误。
 
-公共架构扩展位于 `Generic/`，不依赖这套 SVS 分层；`Instances/` 中的实例依赖公共协议，
+公共架构扩展位于 `Generic/`（含 `Artifact`、`StageGraph`、`ContentCache`、`CheckEngine`），不依赖这套 SVS 分层；`Instances/` 中的实例依赖公共协议，
 不能反向引用。设计与未完成的迁移范围见 [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md)。
 本体状态指被建模的发声主体内部状态，不等同于编辑工程状态。当前主体示例仅为离散资源模型。
 
@@ -95,7 +95,7 @@ L4–L6 在 `NeumeCore/SVS/`；定义与证明同目录，模块检查集中在 
 track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌词/音素与词典 digest。
 
 ### H10 世代只升不降
-`canReplace` 拒绝一切世代降级；`modelOutputV1` 与普通 pin **双向**隔离；任何 v2 schema 都禁止回落 legacy。
+`GenerationPolicy.canReplace`（`Pin.canReplace`）拒绝一切世代降级；`modelOutputV1` 与普通 pin **双向**隔离；任何 v2 schema 都禁止回落 legacy。
 
 ### H11 输出级联保留上游
 `OutputPipeline` 下游失败时，上游已成功的投影必须保留（不是整体回滚），否则用户会失去已完成的工作。
@@ -122,7 +122,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 487 个场景，在你的实现上必须全部给出同样结果。**
+判据只有一条：**`*Checks.lean` 里的 499 个场景，在你的实现上必须全部给出同样结果。**
 
 ## 5. 非目标（不要塞进内核）
 
@@ -136,7 +136,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：把 487 条检查抄成目标语言的测试。不要先写实现再补测试。
+1. **先跑通验收**：把 499 条检查抄成目标语言的测试。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。
