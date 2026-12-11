@@ -112,7 +112,7 @@ theorem transportAll_empty_of_no_patches {V Meta Extras Payload ProjErr : Type}
 theorem resolveAll_conservation {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (survivors : List (EditPatch Payload)) :
     let (resolved, entries) := resolveAll digest ws channels survivors
     resolved.length + entries.length = survivors.length := by
@@ -134,7 +134,7 @@ theorem resolveAll_conservation {V Meta Extras Payload Base ProjErr Node Port Va
 theorem resolve_total_conservation {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val) :
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val) :
     let (surv, tEntries) := transportAll (ProjErr := ProjErr) ws
     let (resolved, rEntries) := resolveAll digest ws channels surv
     resolved.length + (tEntries ++ rEntries).length = totalPatches ws := by
@@ -149,7 +149,7 @@ theorem resolveOne_probe_ok {V Meta Extras Payload Base ProjErr Node Port Val : 
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
     (patch : EditPatch Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
+    (spec : ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (hprobe : spec.resolveStage = .probe) :
     resolveOne digest ws patch spec = .ok patch.payload := by
   simp [resolveOne, hprobe]
@@ -160,8 +160,8 @@ theorem resolveOne_probe_projection_irrelevant
     (digest₁ : Base₁ → String) (digest₂ : Base₂ → String)
     (ws : Workspace V Meta Extras Payload)
     (patch : EditPatch Payload)
-    (spec₁ : ChannelSpec V Meta Extras Payload Base₁ ProjErr Node Port Val)
-    (spec₂ : ChannelSpec V Meta Extras Payload Base₂ ProjErr Node Port Val)
+    (spec₁ : ChannelSpec (Workspace V Meta Extras Payload) Payload Base₁ ProjErr Node Port Val)
+    (spec₂ : ChannelSpec (Workspace V Meta Extras Payload) Payload Base₂ ProjErr Node Port Val)
     (hp₁ : spec₁.resolveStage = .probe) (hp₂ : spec₂.resolveStage = .probe) :
     resolveOne digest₁ ws patch spec₁ = resolveOne digest₂ ws patch spec₂ := by
   simp [resolveOne, hp₁, hp₂]
@@ -169,7 +169,7 @@ theorem resolveOne_probe_projection_irrelevant
 theorem resolvePatch_unknown_channel {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (patch : EditPatch Payload)
     (hmiss : lookupAssoc channels patch.channel = none) :
     resolvePatch digest ws channels patch =
@@ -179,9 +179,9 @@ theorem resolvePatch_unknown_channel {V Meta Extras Payload Base ProjErr Node Po
 theorem resolvePatch_projection_failed {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (patch : EditPatch Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
+    (spec : ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (err : ProjErr)
     (hlookup : lookupAssoc channels patch.channel = some spec)
     (hstatic : spec.resolveStage = .static)
@@ -193,9 +193,9 @@ theorem resolvePatch_projection_failed {V Meta Extras Payload Base ProjErr Node 
 theorem resolvePatch_conflict {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (patch : EditPatch Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
+    (spec : ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (freshBase : Base)
     (hlookup : lookupAssoc channels patch.channel = some spec)
     (hstatic : spec.resolveStage = .static)
@@ -213,9 +213,9 @@ theorem resolvePatch_conflict {V Meta Extras Payload Base ProjErr Node Port Val 
 theorem resolvePatch_static_ok {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (patch : EditPatch Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
+    (spec : ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (freshBase : Base)
     (hlookup : lookupAssoc channels patch.channel = some spec)
     (hstatic : spec.resolveStage = .static)
@@ -228,7 +228,7 @@ theorem resolvePatch_static_ok {V Meta Extras Payload Base ProjErr Node Port Val
 theorem resolveAll_mem_error_iff {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (survivors : List (EditPatch Payload))
     (entry : CheckEntry Payload ProjErr) :
     entry ∈ (resolveAll digest ws channels survivors).2 ↔
@@ -264,7 +264,7 @@ theorem resolveAll_mem_error_iff {V Meta Extras Payload Base ProjErr Node Port V
 theorem resolveAll_mem_ok_iff {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (survivors : List (EditPatch Payload))
     (pair : EditPatch Payload × Payload) :
     pair ∈ (resolveAll digest ws channels survivors).1 ↔
@@ -305,7 +305,7 @@ theorem resolveAll_mem_ok_iff {V Meta Extras Payload Base ProjErr Node Port Val 
 theorem resolveAll_all_probe_clean {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (survivors : List (EditPatch Payload))
     (hall : ∀ p ∈ survivors, ∃ spec, lookupAssoc channels p.channel = some spec ∧ spec.resolveStage = .probe) :
     resolveAll digest ws channels survivors = (survivors.map (fun p => (p, p.payload)), []) := by
@@ -327,11 +327,11 @@ theorem runCheck_passed_iff {V Meta Extras Payload Base ProjErr Node Port Val : 
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val) :
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val) :
     (∃ inter surv, runCheck digest ws channels = .passed inter surv) ↔
       (transportAll (ProjErr := ProjErr) ws).2 = [] ∧
       (resolveAll digest ws channels (transportAll (ProjErr := ProjErr) ws).1).2 = [] := by
-  unfold runCheck
+  rw [runCheck_eq]
   cases htr : transportAll (ProjErr := ProjErr) ws with
   | mk surv tEntries =>
       dsimp only
@@ -354,14 +354,14 @@ theorem runCheck_failed_iff {V Meta Extras Payload Base ProjErr Node Port Val : 
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (entries : List (CheckEntry Payload ProjErr)) :
     runCheck digest ws channels = .failed entries ↔
       entries =
         (transportAll (ProjErr := ProjErr) ws).2 ++
         (resolveAll digest ws channels (transportAll (ProjErr := ProjErr) ws).1).2 ∧
       entries ≠ [] := by
-  unfold runCheck
+  rw [runCheck_eq]
   cases htr : transportAll (ProjErr := ProjErr) ws with
   | mk surv tEntries =>
       dsimp only
@@ -386,7 +386,7 @@ theorem runCheck_single_transport_vetoes {V Meta Extras Payload Base ProjErr Nod
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     {entry : CheckEntry Payload ProjErr}
     (hmem : entry ∈ (transportAll (ProjErr := ProjErr) ws).2) :
     ∃ entries, runCheck digest ws channels = .failed entries ∧ entry ∈ entries := by
@@ -406,7 +406,7 @@ theorem runCheck_single_resolve_vetoes {V Meta Extras Payload Base ProjErr Node 
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     {entry : CheckEntry Payload ProjErr}
     (hmem : entry ∈ (resolveAll digest ws channels (transportAll (ProjErr := ProjErr) ws).1).2) :
     ∃ entries, runCheck digest ws channels = .failed entries ∧ entry ∈ entries := by
@@ -426,12 +426,12 @@ theorem runCheck_passed_survivors_count {V Meta Extras Payload Base ProjErr Node
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     {inter : List (PortRef Node Port × Val)} {surv : List (EditPatch Payload)}
     (hpass : runCheck digest ws channels = .passed inter surv) :
     surv.length = totalPatches ws := by
   have hcons := transportAll_conservation (ProjErr := ProjErr) ws
-  unfold runCheck at hpass
+  rw [runCheck_eq] at hpass
   cases htr : transportAll (ProjErr := ProjErr) ws with
   | mk surv0 tEntries =>
       rw [htr] at hpass hcons
@@ -457,11 +457,11 @@ theorem runCheck_empty_patches {V Meta Extras Payload Base ProjErr Node Port Val
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (hno : ∀ pair ∈ Workspace.allTracks ws, pair.2.patches = []) :
     runCheck digest ws channels = .passed [] [] := by
   have htr := transportAll_empty_of_no_patches (ProjErr := ProjErr) ws hno
-  simp [runCheck, htr, resolveAll, foldResolved]
+  simp [runCheck_eq, htr, resolveAll, foldResolved]
 
 -- ============================================================
 -- 4. 端口折叠代数律
@@ -480,18 +480,13 @@ theorem putBindings_keys_nodup {Node Port Val : Type} [DecidableEq Node] [Decida
 /-- `foldResolved` 输出的端口干预映射严格无重复端口键。 -/
 theorem foldResolved_keys_nodup {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     [DecidableEq Node] [DecidableEq Port]
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (resolved : List (EditPatch Payload × Payload)) :
     ((foldResolved channels resolved).map Prod.fst).Nodup := by
   have hstep :
       ∀ (rs : List (EditPatch Payload × Payload)) (acc : List (PortRef Node Port × Val)),
         (acc.map Prod.fst).Nodup →
-        ((rs.foldl
-          (fun a (entry : EditPatch Payload × Payload) =>
-            match lookupAssoc channels entry.1.channel with
-            | none => a
-            | some spec => putBindings a (spec.target entry.1 entry.2))
-          acc).map Prod.fst).Nodup := by
+        ((rs.foldl (foldChannel channels) acc).map Prod.fst).Nodup := by
     intro rs
     induction rs with
     | nil => intro acc hnd; exact hnd
@@ -500,8 +495,10 @@ theorem foldResolved_keys_nodup {V Meta Extras Payload Base ProjErr Node Port Va
         rcases hd with ⟨patch, payload⟩
         dsimp only [List.foldl_cons]
         cases h : lookupAssoc channels patch.channel with
-        | none => exact ih acc hnd
-        | some spec => exact ih _ (putBindings_keys_nodup acc (spec.target patch payload) hnd)
+        | none => simpa only [foldChannel, h] using ih acc hnd
+        | some spec =>
+            simpa only [foldChannel, h] using ih _ (putBindings_keys_nodup acc (spec.target patch payload) hnd)
+  unfold foldResolved
   exact hstep resolved [] (by simp)
 
 theorem putBindings_append {Node Port Val : Type} [DecidableEq Node] [DecidableEq Port]
@@ -535,10 +532,10 @@ theorem putBindings_lookup_ne {Node Port Val : Type} [DecidableEq Node] [Decidab
 /-- 同端口后写覆盖前写定理。 -/
 theorem foldResolved_append_last_write_wins {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     [DecidableEq Node] [DecidableEq Port]
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (rs : List (EditPatch Payload × Payload))
     (patch : EditPatch Payload) (payload : Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
+    (spec : ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (prefixBindings : List (PortRef Node Port × Val))
     (port : PortRef Node Port) (val : Val)
     (hlookup : lookupAssoc channels patch.channel = some spec)
@@ -547,8 +544,7 @@ theorem foldResolved_append_last_write_wins {V Meta Extras Payload Base ProjErr 
   unfold foldResolved
   rw [List.foldl_append]
   dsimp only [List.foldl_cons, List.foldl_nil]
-  rw [hlookup]
-  dsimp only
+  simp only [foldChannel, hlookup]
   rw [htarget]
   exact putBindings_lookup_last _ prefixBindings port val
 

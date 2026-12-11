@@ -39,4 +39,23 @@ def evaluate {Input Value : Type} (g : DependencyGraph)
 termination_by node.val
 decreasing_by exact g.earlier node parent.val parent.property
 
+/-- 按拓扑序单遍求值全部节点；共享子图只求值一次。
+语义与 `evaluate` 完全一致（见 `evaluateAll_eq_evaluate`）。 -/
+def evaluateAll {Input Value : Type} (g : DependencyGraph)
+    (inputs : Fin g.size → Input)
+    (compute : Fin g.size → Input → List Value → Value) : Array Value :=
+  go 0 #[] (by rfl) (by omega)
+where
+  go (k : Nat) (acc : Array Value) (hsize : acc.size = k) (hk : k ≤ g.size) : Array Value :=
+    if h : k < g.size then
+      let node : Fin g.size := ⟨k, h⟩
+      let val := compute node (inputs node)
+        ((g.parents node).attach.map fun parent =>
+          acc[parent.val.val]'(by
+            have hlt := g.earlier node parent.val parent.property
+            change parent.val.val < k at hlt
+            omega))
+      go (k + 1) (acc.push val) (by simp [hsize]) (by omega)
+    else acc
+
 end NeumeCore.Generic

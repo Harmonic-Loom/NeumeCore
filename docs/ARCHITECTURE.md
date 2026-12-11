@@ -63,6 +63,11 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 `Generic/ComputationView` 连接上下文事实投影与 DAG 求值；变化集合来自投影比较，
 不依赖编辑类型矩阵。宿主通过 `Realizes` 证明没有绕过投影读取影响结果的事实后，
 可继承未受影响结果保持定理。意图适用性继续由独立的 `DependencyView` 处理。
+`Generic/Artifact` 区分候选产物与经门禁提升的已验证产物；`Generic/StageGraph` 将任意固定数量的
+计算阶段与独立 `Result` 节点组成 `0 → 1 → … → n` 链并复用 `ComputationView` 保持定理；
+`DependencyGraph.evaluateAll` 提供与参考递归求值逐点等价的单遍拓扑求值；
+`Generic/CheckEngine` 承载与 `Workspace` 解耦的两阶段检查引擎；
+`Generic/ContentCache` 提供面向 Pure-FP Runner 的通用内容寻址缓存契约（`StepKey` / `BlobRef` / `cachedRun`）。
 
 ### L0 精确时间 —— `Coord.lean`、`Types.lean`
 
@@ -86,6 +91,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 - `History`：对 `(S, C, exec)` 参数化的**分支**历史树，节点 id 递减做良基递归，不需要 fuel。
   支持 `g-` / `g+` 游标、周期 checkpoint、`squash` 压缩与 `restore` 持久化往返。
 - `Track` / `Workspace`：轨道聚合与多轨编辑根。写时 `transport`、Tempo Echo、命名空间硬隔离。
+  Patch ID 按 Track 作用域并永久去重，Track ID 删除后不可重建；tempo 历史读取 `editVersion` 快照。
 - `Command`：11 种写命令的统一执行入口，全部满足重放幂等。
 - `Resolve`：**引擎无关**的两阶段检查。静态阶段比对 digest，`:probe` 阶段放行给宿主。
 
@@ -97,8 +103,10 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 - `Windowing`：`RestSplit3Beats` 分窗规则（三拍阈值、前 1 后 2 拍归属、死区）与缓存等价性。
 - `PhonologyRef`：稳定的 `(unit, member, index)` 音素引用，跨编辑存活，失败必须吵闹。
 
-### L5 干预与输出 —— `Pin.lean`、`PinLifecycle.lean`、`Output.lean`
+### L5 干预与输出 —— `SVS/Workspace.lean`、`Pin.lean`、`PinLifecycle.lean`、`Output.lean`
 
+- `SVS/Workspace`：统一的 SVS 工程状态 `SvsWorkspace` / `SvsPatch` / `SvsHistory`（基于 `Editing/Workspace`），
+  消除 Pin 生命周期与手势层之间的平行状态。
 - `Pin`：**身份底料**的数学定义。底料 = 决定"这个干预是否还对得上"的输入事实集合。
 - `PinLifecycle`：挂载、重挂（repatch）、替换、降级（lowering）、probe 三阶段聚合。
 - `Output`：模型输出干预（`model_output_v1`）的局部投影、级联管线与 legacy/v2 隔离墙。
@@ -108,7 +116,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 ### L6 运行时与手势 —— `RuntimeSpec.lean`、`Gestures.lean`
 
 - `RuntimeSpec`：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 solo/mute 路由、`GlobalsGate` 门禁。
-- `Gestures`：跨层复合手势（拆分、合并、跨轨拖动）的降级联动与单边提交。
+- `Gestures`：跨层复合手势（拆分、合并、跨轨拖动）的规划器，编译为标准 `SvsCommand.batch` 并在 `SvsHistory` 上单边提交。
 
 这一层是**纯值**的：不持有进程、不持有句柄、不做调度。运行态由上层宿主管理。
 
@@ -122,7 +130,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
 | `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
 
-`Main.lean` 汇总所有 `run` 入口，一次跑完 **468 项**检查（其中 43 项为公共架构场景）。
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **505 项**检查（其中 61 项为公共架构与内容缓存场景）。
 
 ## 想改什么，改哪里
 

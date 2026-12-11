@@ -1,9 +1,14 @@
 import NeumeCore.Editing.Workspace
+import NeumeCore.Generic.CheckEngine
 
 /-!
 # NeumeCore.Resolve
 
 引擎无关的两阶段检查与端口折叠（镜像 `Coconut.Render.Resolve` 与 `Tamale.Patch.resolve/2`）。
+
+通用裁决算法（`ChannelSpec`、`resolveOne`、`resolveAll`、`foldResolved`、`runCheckWith`）
+位于 `NeumeCore.Generic.CheckEngine`，不依赖 `Workspace`；本模块将其实例化到
+`Workspace V Meta Extras Payload` 上，提供基于 `WarpProvider` 的检查期 Transport。
 
 设计要点：
 - **两阶段流水线（`runCheck`）**：
@@ -27,71 +32,10 @@ set_option autoImplicit false
 namespace NeumeCore
 namespace Resolve
 
-/-- Channel 裁决阶段：静态期由 Coconut 比对 digest，probe 期放行给上层宿主裁决。 -/
-inductive ResolveStage where
-  | static
-  | probe
-  deriving Repr, DecidableEq
-
-/-- 引擎端口引用（镜像 `{:port, node, port}`）。 -/
-structure PortRef (Node Port : Type) where
-  node : Node
-  port : Port
-  deriving Repr, DecidableEq
-
-/-- 摘要比对结果（镜像 `Tamale.Patch.resolve/2`）。 -/
-inductive DigestCheckResult (Payload : Type) where
-  | ok (payload : Payload)
-  | conflict (expectedDigest actualDigest : String)
-  deriving Repr, DecidableEq
-
-/-- 镜像 `Tamale.Patch.resolve/2`：对当前底料计算摘要并与 `patch.baseDigest` 零容忍比对。 -/
-def resolveDigest {Base Payload : Type} (digest : Base → String)
-    (patch : EditPatch Payload) (freshBase : Base) : DigestCheckResult Payload :=
-  let actual := digest freshBase
-  if actual == patch.baseDigest then
-    .ok patch.payload
-  else
-    .conflict patch.baseDigest actual
-
-/--
-引擎无关的 Channel 规约（镜像 `Coconut.Render.Channel`）。
-- `resolveStage`：`.static` 走 `projection` + `digest` 比对；`.probe` 跳过静态裁决原样放行 payload；
-- `projection`：从当前工作区与已 transport 的 patch 投影出当前底料；
-- `target`：把裁决通过的 `(patch, payload)` 扇出为端口绑定列表（单端口为单元素列表，fanout 为多元素列表）。
--/
-structure ChannelSpec (V Meta Extras Payload Base ProjErr Node Port Val : Type) where
-  resolveStage : ResolveStage := .static
-  projection : Workspace V Meta Extras Payload → EditPatch Payload → Except ProjErr Base
-  target : EditPatch Payload → Payload → List (PortRef Node Port × Val)
-
-/-- Channel 注册表（按 channel 名称索引）。 -/
-abbrev ChannelRegistry (V Meta Extras Payload Base ProjErr Node Port Val : Type) :=
-  List (String × ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val)
-
-/-- 四类检查失败原因（镜像 `Coconut.Render.Resolve.check_entry` 的 `kind`）。 -/
-inductive CheckEntryKind (ProjErr : Type) where
-  | transport (reason : DeadReason)
-  | unknownChannel
-  | conflict (expectedDigest actualDigest : String)
-  | projectionFailed (err : ProjErr)
-  deriving Repr, DecidableEq
-
-/-- 单条检查失败条目。 -/
-structure CheckEntry (Payload ProjErr : Type) where
-  kind : CheckEntryKind ProjErr
-  trackId : TrackId
-  patch : EditPatch Payload
-  channel : String
-  deriving Repr, DecidableEq
-
-/-- 两阶段检查的最终裁决（镜像 `run_check/3` 返回值）。 -/
-inductive Verdict (Payload ProjErr Node Port Val : Type) where
-  | passed
-      (interventions : List (PortRef Node Port × Val))
-      (survivors : List (EditPatch Payload))
-  | failed (entries : List (CheckEntry Payload ProjErr))
-  deriving Repr, DecidableEq
+export NeumeCore.Generic
+  (ResolveStage PortRef DigestCheckResult resolveDigest ChannelSpec ChannelRegistry
+    CheckEntryKind CheckEntry Verdict mkTransportEntry resolveOne resolvePatch resolveAll
+    putBindings foldChannel foldResolved runCheckWith)
 
 /-- 统计工作区全部轨道（含 globals）上的存活 patch 总数。 -/
 def totalPatches {V Meta Extras Payload : Type}
@@ -101,14 +45,6 @@ def totalPatches {V Meta Extras Payload : Type}
 -- ============================================================
 -- 阶段一：Transport
 -- ============================================================
-
-/-- 把单条 transport 死亡记录包装为 `CheckEntry`。 -/
-def mkTransportEntry {Payload ProjErr : Type}
-    (patch : EditPatch Payload) (reason : DeadReason) : CheckEntry Payload ProjErr :=
-  { kind := .transport reason
-    trackId := patch.trackId
-    patch := patch
-    channel := patch.channel }
 
 /-- 对单条轨道执行检查期 Transport（空 patch 列表快速短路返回空对）。 -/
 def transportTrack {V Meta Extras Payload ProjErr : Type}
@@ -143,89 +79,8 @@ def transportAll {V Meta Extras Payload ProjErr : Type}
   transportTracks ws (Workspace.allTracks ws)
 
 -- ============================================================
--- 阶段二：Resolve
+-- 总入口（通用引擎的 Workspace 实例）
 -- ============================================================
-
-/-- 对单条幸存 patch 按指定 `ChannelSpec` 执行裁决。 -/
-def resolveOne {V Meta Extras Payload Base ProjErr Node Port Val : Type}
-    (digest : Base → String)
-    (ws : Workspace V Meta Extras Payload)
-    (patch : EditPatch Payload)
-    (spec : ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val) :
-    Except (CheckEntry Payload ProjErr) Payload :=
-  match spec.resolveStage with
-  | .probe => .ok patch.payload
-  | .static =>
-      match spec.projection ws patch with
-      | .error err =>
-          .error
-            { kind := .projectionFailed err
-              trackId := patch.trackId
-              patch := patch
-              channel := patch.channel }
-      | .ok freshBase =>
-          match resolveDigest digest patch freshBase with
-          | .ok payload => .ok payload
-          | .conflict exp act =>
-              .error
-                { kind := .conflict exp act
-                  trackId := patch.trackId
-                  patch := patch
-                  channel := patch.channel }
-
-/-- 按 channel 注册表裁决单条幸存 patch。 -/
-def resolvePatch {V Meta Extras Payload Base ProjErr Node Port Val : Type}
-    (digest : Base → String)
-    (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
-    (patch : EditPatch Payload) :
-    Except (CheckEntry Payload ProjErr) Payload :=
-  match lookupAssoc channels patch.channel with
-  | none =>
-      .error
-        { kind := .unknownChannel
-          trackId := patch.trackId
-          patch := patch
-          channel := patch.channel }
-  | some spec => resolveOne digest ws patch spec
-
-/-- 对全部幸存 patch 无短路逐条裁决，精确划分为 `(resolved, entries)`。 -/
-def resolveAll {V Meta Extras Payload Base ProjErr Node Port Val : Type}
-    (digest : Base → String)
-    (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val) :
-    List (EditPatch Payload) →
-    List (EditPatch Payload × Payload) × List (CheckEntry Payload ProjErr)
-  | [] => ([], [])
-  | patch :: rest =>
-      let (okRest, errRest) := resolveAll digest ws channels rest
-      match resolvePatch digest ws channels patch with
-      | .ok payload => ((patch, payload) :: okRest, errRest)
-      | .error entry => (okRest, entry :: errRest)
-
--- ============================================================
--- 端口折叠与总入口
--- ============================================================
-
-/-- 将一组 `(PortRef, Val)` 绑定按顺序写入累加映射（同端口后写覆盖前写）。 -/
-def putBindings {Node Port Val : Type} [DecidableEq Node] [DecidableEq Port]
-    (acc : List (PortRef Node Port × Val))
-    (bindings : List (PortRef Node Port × Val)) :
-    List (PortRef Node Port × Val) :=
-  bindings.foldl (fun inner (portRef, val) => putAssoc inner portRef val) acc
-
-/-- 把通过裁决的 `(patch, payload)` 列表折叠为无重复端口键的引擎干预映射。 -/
-def foldResolved {V Meta Extras Payload Base ProjErr Node Port Val : Type}
-    [DecidableEq Node] [DecidableEq Port]
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
-    (resolved : List (EditPatch Payload × Payload)) :
-    List (PortRef Node Port × Val) :=
-  resolved.foldl
-    (fun acc (patch, payload) =>
-      match lookupAssoc channels patch.channel with
-      | none => acc
-      | some spec => putBindings acc (spec.target patch payload))
-    []
 
 /--
 两阶段检查总入口（镜像 `Coconut.Render.Resolve.run_check/3`）：
@@ -237,13 +92,21 @@ def runCheck {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String)
     (ws : Workspace V Meta Extras Payload)
-    (channels : ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val) :
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val) :
     Verdict Payload ProjErr Node Port Val :=
-  let (survivors, transportEntries) := transportAll (ProjErr := ProjErr) ws
-  let (resolved, resolveEntries) := resolveAll digest ws channels survivors
-  match transportEntries ++ resolveEntries with
-  | [] => .passed (foldResolved channels resolved) survivors
-  | entries => .failed entries
+  runCheckWith (transportAll (ProjErr := ProjErr)) digest ws channels
+
+theorem runCheck_eq {V Meta Extras Payload Base ProjErr Node Port Val : Type}
+    [DecidableEq Node] [DecidableEq Port]
+    (digest : Base → String)
+    (ws : Workspace V Meta Extras Payload)
+    (channels : ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val) :
+    runCheck digest ws channels =
+      let (survivors, transportEntries) := transportAll (ProjErr := ProjErr) ws
+      let (resolved, resolveEntries) := resolveAll digest ws channels survivors
+      match transportEntries ++ resolveEntries with
+      | [] => .passed (foldResolved channels resolved) survivors
+      | entries => .failed entries := rfl
 
 end Resolve
 end NeumeCore

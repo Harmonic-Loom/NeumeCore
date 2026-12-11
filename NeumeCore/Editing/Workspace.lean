@@ -14,8 +14,10 @@ import NeumeCore.Editing.Track
   触及轨状态复检 → 写时 `transportTouchedTracks`（`patchesAdd` 不参与本轮 transport）→
   若触及 `"global:tempo"` 则触发 `echoTempoTransport`（仅迁移未触及 `:tick` 轨的 `:frame` Metric 锚，
   避免同批触及轨二次迁移，音频轨与非 `:frame` 锚原样不动）。
-- Patch ID 铸造参数化为纯函数 `PatchIdMinter := Version → Nat → PatchId`：
-  缺省 `id = none` 时铸造，已有 `id = some _` 时原样透传（支撑 `Command.execute` 重放幂等）。
+- Patch ID 铸造参数化为纯函数 `PatchIdMinter := Nat → Nat → PatchId`：Workspace 单调序号
+  保证同轨不碰撞，`seenPatchIds` 保证坟场排空后也不复用；resolved ID 原样透传以支撑重放。
+- `seenTrackIds` 禁止删轨后的同名重建；`tempoStepsByEditVersion` 保存完整历史快照，
+  历史 tempo 查询不得混用当前 `elementsById`。
 -/
 
 set_option autoImplicit false
@@ -28,12 +30,12 @@ abbrev TimeSig := Nat × Nat
 /-- 拍号事件 `(小节号, 拍号)`；小节号从 1 开始且严格递增。 -/
 abbrev TimeSigEvent := Nat × TimeSig
 
-/-- 纯函数式 Patch ID 铸造器（参数化替代随机 ID 生成，保证无副作用且重放幂等）。 -/
-abbrev PatchIdMinter := Version → Nat → PatchId
+/-- 纯函数式 Patch ID 铸造器：输入 Workspace 单调序号与批内下标，resolved 命令重放时保留铸造结果。 -/
+abbrev PatchIdMinter := Nat → Nat → PatchId
 
-/-- 默认确定性 Patch ID 铸造器。 -/
+/-- 默认确定性 Patch ID 铸造器；ID 只在所属 Workspace 的 Track 内保证唯一。 -/
 def defaultPatchIdMinter : PatchIdMinter :=
-  fun editVer idx => s!"Patch_{editVer}_{idx}"
+  fun seq idx => s!"Patch_{seq}_{idx}"
 
 /-- 工作区级错误集合（镜像 `Coconut.Edit.Workspace` 全部守卫）。 -/
 inductive WorkspaceError where
@@ -42,6 +44,8 @@ inductive WorkspaceError where
   | invalidTimeSigs
   | globalIdReserved (trackId : TrackId)
   | trackIdTaken (trackId : TrackId)
+  | trackIdRetired (trackId : TrackId)
+  | unregisteredTrackId (trackId : TrackId)
   | tempoTrackInTracks (trackId : TrackId)
   | invalidGlobalTrack (keyId trackId : TrackId)
   | invalidTempoTrack (kind : TrackKind)
@@ -68,6 +72,12 @@ structure Workspace (V Meta Extras Payload : Type) where
   editVersion : Version := 0
   tracks : List (TrackId × Track V Meta Extras Payload) := []
   globals : List (TrackId × Track V Meta Extras Payload) := []
+  /-- 已分配 Track ID 的永久墓碑，删除轨道时不得清除。 -/
+  seenTrackIds : List TrackId := ["global:tempo"]
+  /-- 每次 attach 都递增，resolved 重放走同样的状态演进。 -/
+  nextPatchSeq : Nat := 0
+  /-- tempo 的完整编辑版本快照；历史查询绝不回读当前元素表。 -/
+  tempoStepsByEditVersion : List (Version × List WarpProvider.TempoStep) := [(0, [])]
   tpqn : Nat := 480
   frameRate : Option Coord := none
   timeSigs : List TimeSigEvent := [(1, (4, 4))]
@@ -95,6 +105,9 @@ def empty {V Meta Extras Payload : Type} (id : String) (meta0 : Meta) (extras0 :
     editVersion := 0
     tracks := []
     globals := [(tempoGlobalId, defaultTempoTrack meta0 extras0)]
+    seenTrackIds := [tempoGlobalId]
+    nextPatchSeq := 0
+    tempoStepsByEditVersion := [(0, [])]
     tpqn := tpqn
     frameRate := frameRate
     timeSigs := [(1, (4, 4))] }
@@ -168,9 +181,16 @@ private def checkTrackStatesList {V Meta Extras Payload : Type} :
     List (TrackId × Track V Meta Extras Payload) → Except WorkspaceError Unit
   | [] => .ok ()
   | (tid, t) :: rest =>
-      match Track.validateState t with
+      match Track.validateFullState t with
       | .ok () => checkTrackStatesList rest
       | .error e => .error (.trackInvalid tid e)
+
+private def checkSeenTracksList {V Meta Extras Payload : Type} (seen : List TrackId) :
+    List (TrackId × Track V Meta Extras Payload) → Except WorkspaceError Unit
+  | [] => .ok ()
+  | (tid, _) :: rest =>
+      if seen.contains tid then checkSeenTracksList seen rest
+      else .error (.unregisteredTrackId tid)
 
 /-- 全量校验工作区结构与所有轨道状态不变量。 -/
 def validate {V Meta Extras Payload : Type}
@@ -190,20 +210,50 @@ def validate {V Meta Extras Payload : Type}
     else if !(uniqueKeysBool (ws.tracks.map Prod.fst)) then
       .error (.duplicateTrackKey "tracks")
     else
-      checkGlobalsList ws.globals
-      checkTracksList ws.tracks
-      match lookupAssoc ws.globals tempoGlobalId with
-      | none => pure ()
-      | some t =>
-          if t.kind.supportsTempoDerive then pure ()
-          else .error (.invalidTempoTrack t.kind)
-      checkTrackStatesList (allTracks ws)
+      match firstDuplicate ws.seenTrackIds with
+      | some tid => .error (.duplicateTrackKey tid)
+      | none =>
+          checkSeenTracksList ws.seenTrackIds (allTracks ws)
+          checkGlobalsList ws.globals
+          checkTracksList ws.tracks
+          match lookupAssoc ws.globals tempoGlobalId with
+          | none => pure ()
+          | some t =>
+              if t.kind.supportsTempoDerive then pure ()
+              else .error (.invalidTempoTrack t.kind)
+          checkTrackStatesList (allTracks ws)
 
 -- ============================================================
 -- 轨道结构与轻量字段操作
 -- ============================================================
 
-/-- 新增普通轨道：拒绝保留前缀、重复 ID、tempo 类型；递增 `editVersion`。 -/
+/-- 校验锚点坐标系与轨道域兼容性（仅允许同域，或 `:frame` 锚挂于 `:tick` 轨且已声明 `frameRate`）。 -/
+def checkAnchorDomain {V Meta Extras Payload : Type}
+    (patch : EditPatch Payload) (track : Track V Meta Extras Payload)
+    (ws : Workspace V Meta Extras Payload) : Except WorkspaceError Unit :=
+  match patch.anchor with
+  | .metric m =>
+      let dom := track.coordDomain
+      if m.coord = dom then
+        .ok ()
+      else if m.coord = .frame && dom = .tick then
+        match ws.frameRate with
+        | none => .error .missingFrameRate
+        | some _ => .ok ()
+      else
+        .error (.anchorCoordMismatch m.coord dom)
+  | _ => .ok ()
+
+/-- 对同一批即将入库的 Patch 逐个执行锚点域检查，不跳过失败项后的状态写入。 -/
+def validatePatchDomains {V Meta Extras Payload : Type}
+    (ws : Workspace V Meta Extras Payload) (track : Track V Meta Extras Payload) :
+    List (EditPatch Payload) → Except WorkspaceError Unit
+  | [] => .ok ()
+  | p :: rest => do
+      checkAnchorDomain p track ws
+      validatePatchDomains ws track rest
+
+/-- 新增普通轨道：拒绝保留前缀、重复或退役 ID、tempo 类型；递增 `editVersion`。 -/
 def addTrack {V Meta Extras Payload : Type}
     (ws : Workspace V Meta Extras Payload) (track : Track V Meta Extras Payload) :
     Except WorkspaceError (Workspace V Meta Extras Payload) := do
@@ -211,15 +261,22 @@ def addTrack {V Meta Extras Payload : Type}
     .error (.globalIdReserved track.id)
   else if (lookupAssoc ws.tracks track.id).isSome then
     .error (.trackIdTaken track.id)
+  else if ws.seenTrackIds.contains track.id then
+    .error (.trackIdRetired track.id)
   else if track.kind.supportsTempoDerive then
     .error (.tempoTrackInTracks track.id)
   else
     match Track.validateState track with
     | .error e => .error (.trackInvalid track.id e)
     | .ok () =>
-        .ok { ws with
-          tracks := putAssoc ws.tracks track.id track
-          editVersion := ws.editVersion + 1 }
+        match Track.validateIdentityState track with
+        | .error e => .error (.trackInvalid track.id e)
+        | .ok () =>
+            validatePatchDomains ws track track.patches
+            .ok { ws with
+              tracks := putAssoc ws.tracks track.id track
+              seenTrackIds := ws.seenTrackIds ++ [track.id]
+              editVersion := ws.editVersion + 1 }
 
 /-- 删除普通轨道：禁止删除全局轨；递增 `editVersion`。 -/
 def removeTrack {V Meta Extras Payload : Type}
@@ -282,55 +339,41 @@ def truncateTrack {V Meta Extras Payload : Type}
 -- Patch 挂载、丢弃与坟场排空
 -- ============================================================
 
-/-- 若 patch 未指定 ID 则用纯铸造器分配，已有 ID 原样透传（保证重放幂等）。 -/
-def mintPatchId {Payload : Type} (minter : PatchIdMinter) (ev : Version) (idx : Nat)
+/-- 若 patch 未指定 ID 则用纯铸造器分配，已有 ID 原样透传（保证 resolved 重放幂等）。 -/
+def mintPatchId {Payload : Type} (minter : PatchIdMinter) (seq idx : Nat)
     (patch : EditPatch Payload) : EditPatch Payload :=
   match patch.id with
   | some _ => patch
-  | none => { patch with id := some (minter ev idx) }
+  | none => { patch with id := some (minter seq idx) }
 
-/-- 校验锚点坐标系与轨道域兼容性（§5：仅允许同域，或 `:frame` 锚挂于 `:tick` 轨且工程已声明 `frameRate`）。 -/
-def checkAnchorDomain {V Meta Extras Payload : Type}
-    (patch : EditPatch Payload) (track : Track V Meta Extras Payload)
-    (ws : Workspace V Meta Extras Payload) : Except WorkspaceError Unit :=
-  match patch.anchor with
-  | .metric m =>
-      let dom := track.coordDomain
-      if m.coord = dom then
-        .ok ()
-      else if m.coord = .frame && dom = .tick then
-        match ws.frameRate with
-        | none => .error .missingFrameRate
-        | some _ => .ok ()
-      else
-        .error (.anchorCoordMismatch m.coord dom)
-  | _ => .ok ()
-
-/-- 挂载单条 patch 并返回铸造后的可记录 patch（不递增 `editVersion`）。 -/
+/-- 挂载单条 patch：永久去重、登记墓碑并推进单调序号；不递增 `editVersion`。 -/
 def attachPatch {V Meta Extras Payload : Type} (minter : PatchIdMinter)
-    (ev : Version) (idx : Nat) (ws : Workspace V Meta Extras Payload)
+    (seq idx : Nat) (ws : Workspace V Meta Extras Payload)
     (patch : EditPatch Payload) :
     Except WorkspaceError (Workspace V Meta Extras Payload × EditPatch Payload) := do
   let track ← fetchTrack ws patch.trackId
   checkAnchorDomain patch track ws
-  let minted := mintPatchId minter ev idx patch
-  let track' := { track with patches := track.patches ++ [minted] }
-  .ok (putTrack ws track', minted)
+  let minted := mintPatchId minter seq idx patch
+  let reserved ← match Track.reservePatches track [minted] with
+    | .ok t => .ok t
+    | .error e => .error (.trackInvalid track.id e)
+  let track' := { reserved with patches := reserved.patches ++ [minted] }
+  .ok ({ (putTrack ws track') with nextPatchSeq := ws.nextPatchSeq + 1 }, minted)
 
-def attachPatchesLoop {V Meta Extras Payload : Type} (minter : PatchIdMinter)
-    (ev : Version) : Nat → Workspace V Meta Extras Payload →
+def attachPatchesLoop {V Meta Extras Payload : Type} (minter : PatchIdMinter) :
+    Nat → Workspace V Meta Extras Payload →
     List (EditPatch Payload) → List (EditPatch Payload) →
     Except WorkspaceError (Workspace V Meta Extras Payload × List (EditPatch Payload))
   | _, ws, [], acc => .ok (ws, acc.reverse)
   | idx, ws, p :: rest, acc => do
-      let (ws', minted) ← attachPatch minter ev idx ws p
-      attachPatchesLoop minter ev (idx + 1) ws' rest (minted :: acc)
+      let (ws', minted) ← attachPatch minter ws.nextPatchSeq idx ws p
+      attachPatchesLoop minter (idx + 1) ws' rest (minted :: acc)
 
 /-- 按输入顺序挂载一批 patch，返回更新后工作区与铸造后的 patch 列表（不递增 `editVersion`）。 -/
 def attachPatches {V Meta Extras Payload : Type} (minter : PatchIdMinter)
     (ws : Workspace V Meta Extras Payload) (patches : List (EditPatch Payload)) :
     Except WorkspaceError (Workspace V Meta Extras Payload × List (EditPatch Payload)) :=
-  attachPatchesLoop minter ws.editVersion 0 ws patches []
+  attachPatchesLoop minter 0 ws patches []
 
 def validateDiscardRefs {V Meta Extras Payload : Type}
     (ws : Workspace V Meta Extras Payload) :
@@ -384,35 +427,31 @@ def takeDeadPatches {V Meta Extras Payload : Type}
 -- 跨轨 Tempo 关联与 WarpContext
 -- ============================================================
 
-/-- 反查 tempo 轨在工程 `editVersion` 时刻对应的单轨 `Space` 版本（镜像 `tempo_version_at/2`）。 -/
-def tempoVersionAt {V Meta Extras Payload : Type}
-    (tempo : Track V Meta Extras Payload) (editVer : Version) : Option Version :=
-  if tempo.versionClock.isEmpty then
-    (latestEntry tempo.spansByVersion).map Prod.fst
-  else
-    let rec loop (best : Option Version) : List (Version × Version) → Option Version
-      | [] => some (best.getD 0)
-      | (v, ev) :: rest =>
-          if ev ≤ editVer then
-            match best with
-            | none => loop (some v) rest
-            | some b => loop (some (max b v)) rest
-          else
-            loop best rest
-    loop none tempo.versionClock
+/-- 投影当前内建 tempo 轨的完整阶梯。 -/
+def currentTempoSteps {V Meta Extras Payload : Type}
+    (ws : Workspace V Meta Extras Payload) : List WarpProvider.TempoStep :=
+  match lookupAssoc ws.globals tempoGlobalId with
+  | none => []
+  | some tempo => tempo.currentTempoSteps
 
-/-- 反查工程在 `editVersion` 时刻生效的精确 tempo 阶梯列表（无事件返回 `none`）。 -/
+/-- 查询 `editVersion` 时刻的 tempo 快照；空阶梯与缺失快照都表示当前无可用 tempo。 -/
 def tempoStepsAt {V Meta Extras Payload : Type}
     (ws : Workspace V Meta Extras Payload) (editVer : Version) : Option (List WarpProvider.TempoStep) :=
-  match lookupAssoc ws.globals tempoGlobalId with
+  match latestAt ws.tempoStepsByEditVersion editVer with
   | none => none
-  | some tempo =>
-      match tempoVersionAt tempo editVer with
-      | none => none
-      | some v =>
-          match Track.tempoStepsAt tempo v with
-          | [] => none
-          | steps => some steps
+  | some (_, []) => none
+  | some (_, steps) => some steps
+
+/-- 触及 tempo 的批次在 transport/echo 前记录完整编辑版本快照。 -/
+def recordTempoSnapshot {V Meta Extras Payload : Type}
+    (ws : Workspace V Meta Extras Payload) (newVersion : Version)
+    (batches : List (TrackBatch V Payload)) : Workspace V Meta Extras Payload :=
+  if (batches.map Prod.fst).contains tempoGlobalId then
+    { ws with
+      tempoStepsByEditVersion :=
+        putAssoc ws.tempoStepsByEditVersion newVersion (currentTempoSteps ws) }
+  else
+    ws
 
 /-- 为单条轨道构造 `WarpProvider.FrameContext`（供写时 transport 与 check 共享）。 -/
 def warpContext {V Meta Extras Payload : Type}
@@ -548,7 +587,11 @@ def applyTrackBatches {V Meta Extras Payload : Type}
           let clock' := track.recordClock space'.version newVersion
           let synced := Track.sync { track with space := space', versionClock := clock' }
             space'.version changes
-          .ok (putTrack acc synced))
+          validatePatchDomains acc synced changes.patchesAdd
+          let reserved ← match Track.reservePatches synced changes.patchesAdd with
+            | .ok t => .ok t
+            | .error e => .error (.trackInvalid tid e)
+          .ok (putTrack acc reserved))
     ws
 
 def validateTouchedTracks {V Meta Extras Payload : Type}
@@ -604,7 +647,7 @@ def transportTouchedTracks {V Meta Extras Payload : Type}
 1. 非空检查 + 外部乐观锁校验 `ws.editVersion == expectedVersion`；
 2. 逐轨执行 `Space.applyBatch`、记录 `versionClock`、同步旁表；
 3. 复检全部触及轨的状态不变量；
-4. 递增 `editVersion`，对触及轨执行写时 transport；
+4. 递增 `editVersion`，触及 tempo 时记录完整快照，再对触及轨执行写时 transport；
 5. 若触及 `"global:tempo"`，执行 `echoTempoTransport`。
 -/
 def applyBatches {V Meta Extras Payload : Type}
@@ -619,7 +662,7 @@ def applyBatches {V Meta Extras Payload : Type}
     let newVersion := ws.editVersion + 1
     let ws1 ← applyTrackBatches ws batches newVersion
     validateTouchedTracks ws1 batches
-    let ws2 := { ws1 with editVersion := newVersion }
+    let ws2 := recordTempoSnapshot { ws1 with editVersion := newVersion } newVersion batches
     let ws3 := transportTouchedTracks ws2 batches
     .ok (echoTempoTransport ws3 batches)
 

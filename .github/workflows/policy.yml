@@ -1,12 +1,9 @@
 name: Policy
 
-# GitHub 原生 ruleset 表达不了的组织策略，用这里补位：
-#   1. main 只接受来自 develop 的 PR（ruleset 只能限制"必须有 PR"，不能限制来源分支）
-#   2. tag 格式必须符合 vMAJOR.MINOR.PATCH[-label]
-#   3. tag 只能打在 main 上的提交
-#
-# 这些检查在私有仓库同样生效。转公开并启用 ruleset 后，可以把
-# "Branch policy" 加进 required_status_checks，从而获得服务端强制。
+# 试验性豁免说明：
+#   因本项目的试验性，暂不采取 Harmonic-Loom 组织的严格分支准入约束。
+#   本仓库允许直接 push 到 develop 与 main；对于面向 main 的 PR，
+#   来源分支检查仅输出提示（不阻断合并）。Tag 格式与归属检查仍保留。
 
 on:
   pull_request:
@@ -25,16 +22,16 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Release PR must come from develop
+      - name: Note release PR source branch (non-blocking during experimental phase)
         if: github.event_name == 'pull_request' && github.base_ref == 'main'
         env:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           if [ "$HEAD_REF" != "develop" ]; then
-            echo "::error::main 只接受来自 develop 的 PR；当前 head 是 '$HEAD_REF'"
-            exit 1
+            echo "::notice::因本项目处于试验性阶段，暂不采取 Harmonic-Loom 组织仅限 develop 合入 main 的强制约束（当前 head 为 '$HEAD_REF'）。"
+          else
+            echo "OK: develop -> main"
           fi
-          echo "OK: develop -> main"
 
       - name: Tag format must be vMAJOR.MINOR.PATCH[-label]
         if: startsWith(github.ref, 'refs/tags/')

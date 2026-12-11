@@ -155,23 +155,23 @@ theorem pinInputV1_continuation_ignores_own_lyric
 theorem canReplace_iff (old new : PayloadSchema) :
     canReplace old new = true ↔
       new ≠ .modelOutputV1 ∧ payloadGeneration old ≤ payloadGeneration new := by
-  simp [canReplace]
+  simp [canReplace, Generic.GenerationPolicy.canReplace]
 
 /-- 任何 payload 世代降级都被拒绝。 -/
 theorem replacePin_no_downgrade (old new : PayloadSchema)
     (hdowngrade : payloadGeneration new < payloadGeneration old) :
     canReplace old new = false := by
-  simp [canReplace, Nat.not_le.mpr hdowngrade]
+  simp [canReplace, Generic.GenerationPolicy.canReplace, Nat.not_le.mpr hdowngrade]
 
 /-- 非 `modelOutputV1` 的同 schema 替换恒允许。 -/
 theorem replacePin_same_schema (schema : PayloadSchema) (hne : schema ≠ .modelOutputV1) :
     canReplace schema schema = true := by
-  simp [canReplace, hne]
+  simp [canReplace, Generic.GenerationPolicy.canReplace, hne]
 
 /-- `replace_pin` 永远拒绝以 `modelOutputV1` 为目标（必须经模型提取写入）。 -/
 theorem replacePin_rejects_modelOutput_target (old : PayloadSchema) :
     canReplace old .modelOutputV1 = false := by
-  simp [canReplace]
+  simp [canReplace, Generic.GenerationPolicy.canReplace]
 
 /-- `replace_pin` 永远拒绝以 `modelOutputV1` 为源（目标非 `modelOutputV1` 时触发降级，
 目标为 `modelOutputV1` 时触发提取门禁）。 -/
@@ -187,7 +187,7 @@ theorem replacePin_legacy_to_v2 (old new : PayloadSchema)
     intro h
     subst h
     simp [payloadGeneration] at hnew
-  simp [canReplace, hne, hold, hnew]
+  simp [canReplace, Generic.GenerationPolicy.canReplace, hne, hold, hnew]
 
 /-- 纯 score v2 批次不需要 probe 物化音素序列。 -/
 theorem requiresProbe_false_for_score_v2 (schemas : List PayloadSchema)
@@ -254,7 +254,7 @@ theorem pinRunCheck_passes_aligned
     {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String) (ws : Workspace V Meta Extras Payload)
-    (channels : Resolve.ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : Resolve.ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     (hvalid : Workspace.Valid ws)
     (halign : ∀ pair ∈ Workspace.allTracks ws,
       ∀ patch ∈ pair.2.patches, Resolve.AnchorAligned pair.2.space patch.anchor)
@@ -266,7 +266,7 @@ theorem pinRunCheck_passes_aligned
           (((Workspace.allTracks ws).flatMap (fun (_, track) => track.patches)).map
             (fun patch => (patch, patch.payload))))
         ((Workspace.allTracks ws).flatMap (fun (_, track) => track.patches)) := by
-  unfold Resolve.runCheck
+  rw [Resolve.runCheck_eq]
   rw [Resolve.transportAll_aligned_zero_dead (ProjErr := ProjErr) ws hvalid halign]
   dsimp only
   rw [Resolve.resolveAll_all_probe_clean digest ws channels _ hall]
@@ -277,7 +277,7 @@ theorem pinRunCheck_transport_vetoes
     {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     [DecidableEq Node] [DecidableEq Port]
     (digest : Base → String) (ws : Workspace V Meta Extras Payload)
-    (channels : Resolve.ChannelRegistry V Meta Extras Payload Base ProjErr Node Port Val)
+    (channels : Resolve.ChannelRegistry (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val)
     {entry : Resolve.CheckEntry Payload ProjErr}
     (hmem : entry ∈ (Resolve.transportAll (ProjErr := ProjErr) ws).2) :
     ∃ entries, Resolve.runCheck digest ws channels = .failed entries ∧ entry ∈ entries :=

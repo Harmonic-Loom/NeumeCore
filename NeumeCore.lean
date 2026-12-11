@@ -27,6 +27,7 @@ import NeumeCore.SVS.PhonologyRef
 import NeumeCore.SVS.PhonologyRefLaws
 import NeumeCore.SVS.Pin
 import NeumeCore.SVS.PinLaws
+import NeumeCore.SVS.Workspace
 import NeumeCore.SVS.PinLifecycle
 import NeumeCore.SVS.PinLifecycleLaws
 import NeumeCore.SVS.Output
@@ -40,5 +41,8 @@ import NeumeCore.SVS.GesturesLaws
 import NeumeCore.Generic.ProtocolLaws
 import NeumeCore.Generic.CascadeLaws
 import NeumeCore.Generic.DependencyGraphLaws
+import NeumeCore.Generic.Artifact
+import NeumeCore.Generic.StageGraphLaws
+import NeumeCore.Generic.ContentCacheLaws
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws

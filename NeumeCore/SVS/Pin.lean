@@ -1,5 +1,6 @@
 import NeumeCore.SVS.PhonologyRef
 import NeumeCore.Editing.Resolve
+import NeumeCore.Generic.Protocol
 
 /-!
 # NeumeCore.Pin
@@ -69,8 +70,12 @@ def payloadGeneration : PayloadSchema → Nat
 2. 拒绝以 `modelOutputV1` 为目标（`modelOutputV1` 底料必须由模型提取，
    `PitchPin.base` / `DurationPin.base` 对其返回 `:output_extraction_required`）。
 因此 `replace_pin` 对 `modelOutputV1` 形成完全隔离，只在 legacy/v2 之间同世代替换或升级。 -/
+abbrev pinGenerationPolicy : Generic.GenerationPolicy PayloadSchema where
+  generation := payloadGeneration
+  isolatedTarget := fun schema => schema == .modelOutputV1
+
 def canReplace (old new : PayloadSchema) : Bool :=
-  new != .modelOutputV1 && decide (payloadGeneration old ≤ payloadGeneration new)
+  pinGenerationPolicy.canReplace old new
 
 /-- 仅 duration 的可表达性需要 probe 物化音素序列；纯 score pin 不需要。 -/
 def requiresProbe : PayloadSchema → Bool
@@ -190,7 +195,7 @@ def lowerPitchV2 (noteStart : Nat) (offsets : List (Int × Coord)) : List (Int �
 def pinChannelSpec {V Meta Extras Payload Base ProjErr Node Port Val : Type}
     (projection : Workspace V Meta Extras Payload → EditPatch Payload → Except ProjErr Base)
     (target : EditPatch Payload → Payload → List (Resolve.PortRef Node Port × Val)) :
-    Resolve.ChannelSpec V Meta Extras Payload Base ProjErr Node Port Val :=
+    Resolve.ChannelSpec (Workspace V Meta Extras Payload) Payload Base ProjErr Node Port Val :=
   { resolveStage := .probe
     projection := projection
     target := target }

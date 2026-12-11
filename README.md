@@ -24,10 +24,12 @@
 5. **Neume D1 Melisma 音节分组代数**：显式续音旗标的单趟纯派生，以及守恒、组头存在、连续编号、删头晋升、出缝断组和拆分并组定理；
 6. **Neume D2 分窗与可重放缓存**：`RestSplit3Beats` 的守恒、包络、阈值、死区和固定切分局部性；Pure-FP 抽象重放与健全缓存同新鲜渲染的等价；
 7. **Neume D3 Stable Phonology Ref**：稳定 unit/segment ref、四级严格解析、派生-解析往返，以及删头/出缝后的机械重定向与越界失败；
-8. **Neume D4 Pin Carrier 与生命周期编排**：carrier/descriptor、三类底料生存矩阵、单调世代、probe/fallback 门禁、note_tick lowering 与 Resolve probe 闭环（`Pin`），以及通道分派、`phonology_digest` 门禁、全 schema `expressible` / `redirect`、完整 `Lower`（later-write-wins 与 `ambiguousOutputPins`）、三阶段 `checkedProbe`、`repatch` / `replacePin` 单边 History 集成（`PinLifecycle`）；
+8. **Neume D4 Pin Carrier 与生命周期编排**：carrier/descriptor、三类底料生存矩阵、单调世代、probe/fallback 门禁、note_tick lowering 与 Resolve probe 闭环（`Pin`），以及通道分派、`phonology_digest` 门禁、全 schema `expressible` / `redirect`、完整 `Lower`（later-write-wins 与 `ambiguousOutputPins`）、三阶段 `checkedProbe`、`repatch` / `replacePin` 单边 History 集成（`PinLifecycle`）。原 `PinLifecycle` 与 `Gestures` 的平行状态已统一收敛到 `SVS/Workspace`（`SvsWorkspace` / `SvsPatch` / `SvsHistory`）；
 9. **Neume D5 模型输出干预与级联管线**：`model_output_v1` 局部投影与精确有理数线性插值、同阶段快照隔离与上游一票否决（`Output`）、Duration → Pitch → Result 级联与下游失败保留上游投影（`OutputPipeline`），以及提取/显式写入/重挂与 legacy/v2 双向隔离墙（`OutputEditor`）；
 10. **轻量纯状态机三件套（`RuntimeSpec`）**：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 `solo`/`mute` 路由矩阵，以及 `GlobalsGate` 无短路门禁与 `TrackGlobals` 合并/无壳清理；
-11. **跨层手势降级联动（`Gestures`）**：`SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、被吸收 pin 重定签并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）、`DragNoteAcrossTracks`（内容复制、清除 melisma 旗标、源 pin 守恒进墓地且零迁移）与 `GestureHistory` 单边提交/一步 undo。
+11. **跨层手势降级联动（`Gestures`）**：`SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、原生 `Transport` 重定向被吸收 pin 并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）、`DragNoteAcrossTracks`（内容复制、清除 melisma 旗标、源 pin 守恒进墓地且零迁移）。三类手势编译为标准 `SvsCommand.batch`，复用统一 `SvsHistory` 单边提交/一步 undo。
+
+此外，`Generic/` 提供不依赖 SVS 类型的通用编排与内容寻址缓存：`Artifact`（候选/已验证产物门禁）、`StageGraph`（多阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值）、`CheckEngine`（两阶段检查引擎）、`GenerationPolicy`（单调世代门禁）与 `ContentCache`（纯函数 dehydrate/hydrate 与逐阶段缓存复用）。
 
 整个工程**零外部 Lean 依赖**（无 Mathlib），全部核心定理经 `#print axioms` 核验仅依赖 Lean 标准公理 `[propext, Classical.choice, Quot.sound]`，无 `sorry` / `admit` / 自定义 `axiom`。
 
@@ -58,22 +60,23 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **468 项检查**（原有 425 项 + 公共架构 43 项）：
+可执行程序运行 **505 项检查**（原有 487 项 + 通用产物门禁、多阶段链与单遍拓扑求值 12 项 + 通用内容寻址缓存 6 项）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **42 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
 - **44 项** 泛型分支 History（含多 frontier `squash`、8 类畸形 `restore` 拦截与 100 步压力回路）检查（`HistoryChecks.lean`）；
-- **33 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
+- **52 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
 - **22 项** Coconut Render Resolve 两阶段检查、无短路聚合、`:probe` 豁免、fanout/覆盖折叠与传输幂等检查（`ResolveChecks.lean`）；
 - **10 项** Neume D1 显式 melisma 分组、删头晋升、出缝断组与拆分并组检查（`SyllableChecks.lean`）；
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
-- **23 项** Neume D4 Pin 生命周期编排（通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
+- **23 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
 - **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
-- **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与 `GestureHistory` 检查（`GesturesChecks.lean`）。
-- **43 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示，以及 DAG 失效传播/求值检查（`GenericChecks.lean`）。
+- **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
+- **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、
+  多阶段链（含独立 Result 节点）、DAG 失效传播/单遍拓扑求值以及通用内容寻址缓存检查（`GenericChecks.lean`）。
 
 任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值。
 
@@ -81,17 +84,29 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **77 个 `.lean` 文件**，包含 **433 条公开定理**（含私有辅助引理共 **620 条**）。
+当前共 **84 个 `.lean` 文件**，包含 **488 条公开定理**（含私有辅助引理共 **675 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
+第五阶段新增 18 条公开定理：候选/已验证产物门禁、N 阶段链与独立 Result 节点的计算视图等价及保持、
+单遍拓扑求值与参考递归求值的逐点等价。
+第六阶段新增通用内容寻址缓存（`Generic/ContentCache`）、将两阶段检查引擎下沉至 `Generic/CheckEngine`、
+单调世代门禁下沉至 `Generic/Protocol`，并将 `PinLifecycle` 与 `Gestures` 的平行状态统一收敛到 `SVS/Workspace`。
 
 ### 公共协议与实例（新增）
 
-- `Generic/Protocol`：独立的状态变化与观测关系、附带精化证明的实现、意图适用性与事实投影；
-  多步执行精化、执行/观测组合、依赖不变性，以及重新绑定不能绕过适用性检查。
+- `Generic/Protocol`：独立的状态变化与观测关系、附带精化证明的实现、意图适用性与事实投影、
+  单调 `GenerationPolicy`（拒绝世代降级）；多步执行精化、执行/观测组合、依赖不变性，以及重新绑定不能绕过适用性检查。
 - `Generic/DependencyGraph`：固定有限 DAG 的良基递归失效传播、声明式可达性健全/完备证明、
-  变化集合单调性及未受影响节点的纯计算结果保持。
+  变化集合单调性及未受影响节点的纯计算结果保持；`evaluateAll` 按拓扑序单遍求值，
+  共享子图只求值一次，并由 `evaluateAll_eq_evaluate` 保证与参考求值逐点等价。
+- `Generic/Artifact`：`Candidate`（可带问题列表）与 `Verified` 分离；只有通过验证门禁的候选
+  才能提升为已验证产物供下游消费或缓存，带问题的候选绝不提升。
+- `Generic/StageGraph`：不依赖任何 SVS 类型的多阶段链 `0 → 1 → … → stages`，每个阶段独立投影事实、
+  产生候选并执行门禁，最终结果也是显式 DAG 节点；证明与顺序递归语义等价并继承事实变化保持。
+- `Generic/ContentCache`：面向 Pure-FP Runner 的通用内容寻址缓存契约；以 `StepKey`（阶段 + 事实摘要 + 实现版本）
+  索引 `BlobRef`，提供纯函数 `dehydrate` / `hydrate` / `storeFresh` / `cachedStep` / `cachedRun`，
+  证明缓存结果与新鲜运行一致（`cachedRun_spec`）、第二次同键必命中、未受影响阶段复用上游已验证成果。
 - `Instances/ScoreAdapter`：直接复用现有 `scoreRegionV1` 身份；未改写完整 Pin 生命周期。
 - `Instances/BodyModel`：无音符的离散资源约束主体，两种内部表示精化同一协议；这是抽象检验实例，
   不是生理或声学模型。
@@ -125,8 +140,9 @@ lake exe neume_core
 - [History.lean](<NeumeCore/Editing/History.lean>) & [HistoryLaws.lean](<NeumeCore/Editing/HistoryLaws.lean>)（37 条公开定理）：
   - 对 `(S, C, exec)` 参数化的分支历史树，以 `NodeId` 递减的良基递归实现 `materializeAt` 与 `replayStepsAt`（无需 fuel）。
   - 证明 `History.Valid`、`materializeAt_sound` / `stateAt_cursor_eq_present`（§12.6 重放等价）、`replayStepsAt_le_mod` / `replayStepsAt_lt_interval`（§12.3 任意分叉与 `squash` 后重放边数严格 `< checkpointInterval`）、`undo`/`redo`（`g-`/`g+`）逐位往返与全窗口无遗漏清扫 `undoSweep_full_from_tip`（`nodes_length_eq`）、`squash_valid` / `squash_stateAt_kept` / `squash_stateAt_dropped`、`run_valid` / `run_stalePin`，以及持久化往返与健全性 `restore_toSnapshot` / `restore_sound`。
-- [Track.lean](<NeumeCore/Editing/Track.lean>)、[Workspace.lean](<NeumeCore/Editing/Workspace.lean>)、[Command.lean](<NeumeCore/Editing/Command.lean>) & [WorkspaceLaws.lean](<NeumeCore/Editing/WorkspaceLaws.lean>)（45 条公开定理）：
-  - `TrackKind`（`vocal | tempo | audio`）、五张同步旁表与无条件基线保持截断 `truncateVersioned`（`Track.truncate_spansAt_preserved`、`truncate_editVersionAt_preserved`、`truncate_latestSpans_preserved`、`truncate_space_valid`、`truncate_validateState_preserved`）。
+- [Track.lean](<NeumeCore/Editing/Track.lean>)、[Workspace.lean](<NeumeCore/Editing/Workspace.lean>)、[Command.lean](<NeumeCore/Editing/Command.lean>) & [WorkspaceLaws.lean](<NeumeCore/Editing/WorkspaceLaws.lean>)（47 条公开定理）：
+  - `TrackKind`（`vocal | tempo | audio`）、六张同步旁表与无条件基线保持截断 `truncateVersioned`（`Track.truncate_spansAt_preserved`、`truncate_editVersionAt_preserved`、`truncate_latestSpans_preserved`、`truncate_space_valid`、`truncate_validateState_preserved`）。
+  - Patch ID 的 Track 内作用域、Workspace 单调铸造、永久 `seenPatchIds` / `seenTrackIds` 墓碑与全写入口归属检查；tempo 使用 `tempoStepsByEditVersion` 历史快照（`Track.reservePatches_structure`、`Workspace.recordTempoSnapshot_valid`）。
   - 写时 transport 与 Tempo Echo 的 Patch 守恒律（`Track.transportPatches_conservation`、`Workspace.applyEcho_conservation`、`killFrameAnchors_conservation`）。
   - Tempo Echo 隔离与不双移定理（`echoTempoTransport_noop_without_tempo`、`echoAnchor_preserves_non_frame`、`echoTrack_tempoShift_valid`、`echoTempoTransport_skips_touched`、`echoTempoTransport_skips_frame_domain`）。
   - `Workspace.Valid` 命名空间硬隔离与全部写入口的 `editVersion` 演进律（`empty_valid`、`addTrack_valid`、`removeTrack_valid`、`renameTrack_valid`、`putTrackMetadata_valid`、`putTrackExtras_valid`、`setTimeSigs_valid`、`truncateTrack_valid`、`attachPatches_valid`、`discardPatches_valid`、`takeDeadPatches_valid`、`applyBatches_valid`）。
@@ -166,10 +182,11 @@ lake exe neume_core
   - `Pin<S>` 底料只含 track/note 与 `note_tick`：改词、换声库、改音高和拖动均不变，track/note origin 变化必失配。`Pin<Co<S,Ph>>` 钉 unit、全组 lyric/phonemes 与 phonology digest：音高/拖动/组外编辑不变，组内事实、dictionary digest 或 unitHead 变化必失配。
   - legacy 生效续音忽略自身 lyric/phonemes；`canReplace` 拒绝一切世代降级并双向隔离 `modelOutputV1`，纯 score v2 不要求 probe，任何 v2 都禁止 legacy fallback。
   - `lowerPitchV2` 精确平移 offset 并保持 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
-- [PinLifecycle.lean](<NeumeCore/SVS/PinLifecycle.lean>) & [PinLifecycleLaws.lean](<NeumeCore/SVS/PinLifecycleLaws.lean>)（35 条公开定理）：
+- [Workspace.lean](<NeumeCore/SVS/Workspace.lean>)：统一 SVS 工程状态 `SvsWorkspace`（音符存于 `Track.elementsById`，Pin 统一为 `EditPatch PinPayload`，永久 ID 复用 `space.seen`，历史为 `History SvsWorkspace SvsCommand`），替代原 `PinLifecycle` / `Gestures` 的平行状态。
+- [PinLifecycle.lean](<NeumeCore/SVS/PinLifecycle.lean>) & [PinLifecycleLaws.lean](<NeumeCore/SVS/PinLifecycleLaws.lean>)：
   - 全 7 种 schema 的 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1` 与 `mountBase` schema 错配拦截。
   - `expressible` 界内充要条件（`pitchCurveV2` 忽略 handle）、`expressibleOrRedirect` 优先保留可表达负载并在 melisma 漂移后仅重写 `unit`/`member`（复核失败保留原错）。
-  - 完整 `Lower.lower`（无裁剪平移、`segmentRefMismatch` 拒绝、非输出 later-write-wins、输出 pin 冲突必拒）与 `loweredPins` 回退矩阵；`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe` 静态短路及 lowering 失败仍聚合身份冲突；`repatch`（全降级零边、混合单边）与 `replacePin` 接入 `History` 且一步 `undo` 精确还原。
+  - 完整 `Lower.lower`（无裁剪平移、`segmentRefMismatch` 拒绝、非输出 later-write-wins、输出 pin 冲突必拒）与 `loweredPins` 回退矩阵；`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe` 静态短路及 lowering 失败仍聚合身份冲突；`repatch`（全降级零边、混合单边）与 `replacePin` 接入统一 `SvsHistory` 且一步 `undo` 精确还原。
 
 ### 9. Neume D5：模型输出干预、级联管线与双向隔离墙
 
@@ -182,8 +199,8 @@ lake exe neume_core
 
 - [RuntimeSpec.lean](<NeumeCore/SVS/RuntimeSpec.lean>) & [RuntimeSpecLaws.lean](<NeumeCore/SVS/RuntimeSpecLaws.lean>)（27 条公开定理）：
   - `RenderJob` 五态纯值状态机（钉住 `sourcePin`、终态吸收与 `Valid` 保持）；`MixRouting.audibleTracks` 参数门禁与 `solo`/`mute` 确定性路由（载荷编辑无关性）；`GlobalsGate` 无短路全量报错与 `TrackGlobals` 合并/删键/无壳清理/无变化不落边。
-- [Gestures.lean](<NeumeCore/SVS/Gestures.lean>) & [GesturesLaws.lean](<NeumeCore/SVS/GesturesLaws.lean>)（14 条公开定理）：
-  - `SplitNote` 右子自动补 `melismaFlag` 接续组、界内 `scorePitchV2` 存活而 `phonemeCorrespondenceV1` 冲突；`MergeNotes` 保留 `into` 内容原样、重定签被吸收 pin 且显式入 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`；`DragNoteAcrossTracks` 清除 `melismaFlag`、源 pin 守恒进墓地且零迁移；全部手势接入 `History` 单边提交与一步 `undo` 精确还原。
+- [Gestures.lean](<NeumeCore/SVS/Gestures.lean>) & [GesturesLaws.lean](<NeumeCore/SVS/GesturesLaws.lean>)：
+  - `SplitNote` 右子自动补 `melismaFlag` 接续组、界内 `scorePitchV2` 存活而 `phonemeCorrespondenceV1` 冲突；`MergeNotes` 保留 `into` 内容原样、由原生 `Transport` 重定向被吸收 pin 且显式入 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`；`DragNoteAcrossTracks` 清除 `melismaFlag`、源 pin 守恒进墓地且零迁移；三类手势编译为标准 `SvsCommand.batch`，直接复用统一 `SvsHistory` 单边提交与一步 `undo` 精确还原。
 
 ### 11. 可执行检验入口
 
@@ -213,20 +230,22 @@ lake exe neume_core
 20. 分窗必须守恒并包络音符；固定三拍切分是前后缀局部性的前提，不是“任意 tick 编辑只影响一窗”的无条件承诺。Pure-FP 抽象只保证完整输入与显式噪声下的可重放性，缓存命中正确性还必须满足 `CacheSound`。
 21. 公共实现成功执行必须精化调用方选定的语义关系；重新绑定事实不能绕过意图适用性检查。
 22. DAG 传播标记的是计算失效，不是意图失效。未标记结果复用要求图/计算函数不变、未标记输入相同且无隐藏依赖。
+23. Patch ID 以 Track 为作用域且永不复用；Patch 必须归属实际容器，repatch 使用新身份，Track ID 删除后不得同名重建。
+24. tempo 历史按 `editVersion` 读取完整快照；纯内容修改与删除 tempo 不得把旧 span 和当前元素表拼成伪历史。
 
 `Piece`、`Warp`、`Space`、`History`、`Workspace` 均不把证明字段揉进运行时数据；原始数据可独立构造/解析，合法性谓词（`Valid`）与定理在外部分离表达。
 
 ## 边界与未覆盖范围
 
 - Lean 类型层只接受规范化数学值；浮点、动态 struct、异常和 JSON 解码不是本内核语义。
-- ID 生成在 `Workspace`/`Command` 层抽象为纯函数 `PatchIdMinter`，底料摘要在 `Resolve` 层抽象为纯函数 `digest : Base → String`；具体编码策略由宿主实现决定。
+- ID 生成在 `Workspace`/`Command` 层抽象为纯函数 `PatchIdMinter`，默认唯一性仅限所属 Workspace 的 Track 内；跨 Workspace 引用须由宿主增加 Workspace 身份。底料摘要在 `Resolve` 层抽象为纯函数 `digest : Base → String`；具体编码策略由宿主实现决定。
 - D2 证明既定分窗语义下的重放/缓存等价，不证明分窗与整轨一次性渲染声学等价，也不证明实际 wall-clock 加速。
 - 不包含具体声库 G2P 词典、Pure-FP / ONNX 运行时、Neumu 并发调度与任务取消排队、Oi 图执行、音频 DSP/WAV 编码或持久化字节格式。
 - 检查是 Lean 场景及上游实现的抽样对照，不直接读取外部包中未发布的 conformance 向量文件。
 
 ## 下一阶段
 
-0. 将现有输出级联映射为 DAG 实例，并区分候选与已验证产物；检查、重签及两阶段级联的公共编排已接入真实入口并证明行为保持，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
+0. 将现有 SVS 输出兼容实例迁移到通用多阶段链 `Generic/StageSpec`（拆出 Duration / Pitch / Result 节点并应用候选/已验证门禁）；通用产物门禁、N 阶段链、单遍拓扑求值及检查/重签/两阶段级联的公共编排已就绪，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
 1. 在 [Main.lean](<Main.lean>) 增加零依赖 JSON conformance vector 导出模式，供跨语言新实现直接消费。
 2. Neumu 并发与任务取消协议另用 TLA+ 描述，不混入这个纯函数包。
 

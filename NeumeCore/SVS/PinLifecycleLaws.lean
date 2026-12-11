@@ -451,9 +451,12 @@ theorem loweredPins_fallback_rejects_any_v2
 -- 6. 身份裁决与三阶段 `checkedProbe`
 -- ============================================================
 
+private def emptySpace : Space ElemId :=
+  { ids := [], seen := [], version := 0, baseVersion := 0, log := [] }
+
 theorem adjudicate_skips_modelOutputV1
     (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
-    (vb ph : Option String) (patches : List TrackPatch)
+    (vb ph : Option String) (patches : List SvsPatch)
     (hall : ∀ p ∈ patches, p.payload.isModelOutput = true) :
     adjudicate digest trackId notes vb ph patches = [] := by
   unfold adjudicate
@@ -461,108 +464,111 @@ theorem adjudicate_skips_modelOutputV1
   intro p hp
   simp [adjudicateOne, hall p hp]
 
-private def staticIssueOf (trackId : TrackId) (p : TrackPatch) : Option CheckIssue :=
-  if p.anchorAligned then none
+private def staticIssueOf (space : Space ElemId) (trackId : TrackId) (p : SvsPatch) : Option CheckIssue :=
+  if p.alignedIn space then none
   else some
     { stage := .static
       trackId := trackId
-      patchId := some p.id
+      patchId := some p.pid
       noteId := some p.noteId
-      channel := some p.channel
+      channel := p.pinChannel?
       reason := .staticTransportFailed (.discarded "unaligned") }
 
-private theorem staticIssues_eq (trackId : TrackId) (patches : List TrackPatch) :
+private theorem staticIssues_eq (space : Space ElemId) (trackId : TrackId) (patches : List SvsPatch) :
     patches.filterMap (fun p =>
-      if p.anchorAligned then none
+      if p.alignedIn space then none
       else some
         ({ stage := .static
            trackId := trackId
-           patchId := some p.id
+           patchId := some p.pid
            noteId := some p.noteId
-           channel := some p.channel
+           channel := p.pinChannel?
            reason := .staticTransportFailed (.discarded "unaligned") } : CheckIssue)) =
-      patches.filterMap (staticIssueOf trackId) := by
+      patches.filterMap (staticIssueOf space trackId) := by
   rfl
 
 theorem checkedProbe_static_vetoes_before_lowering
     (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
-    (bad : TrackPatch) (hmem : bad ∈ patches) (hunaligned : bad.anchorAligned = false) :
-    ∃ issues, checkedProbe digest caps trackId notes vb ph patches legacyChecked probe = .failed issues ∧
+    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (bad : SvsPatch) (hmem : bad ∈ patches)
+    (space : Space ElemId := emptySpace) (extras : SvsExtras := {})
+    (hunaligned : bad.alignedIn space = false) :
+    ∃ issues, checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .failed issues ∧
       ({ stage := .static
          trackId := trackId
-         patchId := some bad.id
+         patchId := some bad.pid
          noteId := some bad.noteId
-         channel := some bad.channel
+         channel := bad.pinChannel?
          reason := .staticTransportFailed (.discarded "unaligned") } : CheckIssue) ∈ issues := by
   let target : CheckIssue :=
     { stage := .static
       trackId := trackId
-      patchId := some bad.id
+      patchId := some bad.pid
       noteId := some bad.noteId
-      channel := some bad.channel
+      channel := bad.pinChannel?
       reason := .staticTransportFailed (.discarded "unaligned") }
-  have hmemStatic : target ∈ patches.filterMap (staticIssueOf trackId) := by
+  have hmemStatic : target ∈ patches.filterMap (staticIssueOf space trackId) := by
     rw [List.mem_filterMap]
     exact ⟨bad, hmem, by simp [staticIssueOf, target, hunaligned]⟩
-  have hnonempty : !(patches.filterMap (staticIssueOf trackId)).isEmpty = true := by
-    cases hfm : patches.filterMap (staticIssueOf trackId) with
+  have hnonempty : !(patches.filterMap (staticIssueOf space trackId)).isEmpty = true := by
+    cases hfm : patches.filterMap (staticIssueOf space trackId) with
     | nil => rw [hfm] at hmemStatic; cases hmemStatic
     | cons _ _ => rfl
   have hstatic_eq :
       patches.filterMap (fun p =>
-        if p.anchorAligned then none
+        if p.alignedIn space then none
         else some
           ({ stage := .static
              trackId := trackId
-             patchId := some p.id
+             patchId := some p.pid
              noteId := some p.noteId
-             channel := some p.channel
+             channel := p.pinChannel?
              reason := .staticTransportFailed (.discarded "unaligned") } : CheckIssue)) =
-        patches.filterMap (staticIssueOf trackId) := rfl
-  refine ⟨patches.filterMap (staticIssueOf trackId), ?_, hmemStatic⟩
-  rw [checkedProbe_eq_reference]
+        patches.filterMap (staticIssueOf space trackId) := rfl
+  refine ⟨patches.filterMap (staticIssueOf space trackId), ?_, hmemStatic⟩
+  rw [checkedProbe_eq_reference digest caps trackId notes vb ph patches legacyChecked probe space extras]
   unfold checkedProbeReference
   dsimp only
   rw [hstatic_eq]
-  cases hfm : patches.filterMap (staticIssueOf trackId) with
+  cases hfm : patches.filterMap (staticIssueOf space trackId) with
   | nil => rw [hfm] at hmemStatic; cases hmemStatic
   | cons hd tl => simp
 
 theorem checkedProbe_lowering_failure_includes_identity_conflicts
     (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
     (resolved : List ResolvedPin) (pinErr : LifecycleError)
-    (hstatic : ∀ p ∈ patches, p.anchorAligned = true)
-    (hres : resolvePins trackId patches = .ok resolved)
+    (space : Space ElemId := emptySpace) (extras : SvsExtras := {})
+    (hstatic : ∀ p ∈ patches, p.alignedIn space = true)
+    (hres : resolvePins trackId patches extras = .ok resolved)
     (hlow : loweredPins caps notes resolved legacyChecked = .error pinErr) :
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe =
+    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras =
       .failed (({ stage := .pin, trackId := trackId, reason := pinErr } : CheckIssue) ::
-        adjudicate digest trackId notes vb ph patches) := by
-  have hempty : patches.filterMap (staticIssueOf trackId) = [] := by
+        adjudicate digest trackId notes vb ph patches extras) := by
+  have hempty : patches.filterMap (staticIssueOf space trackId) = [] := by
     rw [List.filterMap_eq_nil_iff]
     intro p hp
     simp [staticIssueOf, hstatic p hp]
-  rw [checkedProbe_eq_reference]
+  rw [checkedProbe_eq_reference digest caps trackId notes vb ph patches legacyChecked probe space extras]
   unfold checkedProbeReference
   change
-    (if !(patches.filterMap (staticIssueOf trackId)).isEmpty then
-      CheckOutcome.failed (patches.filterMap (staticIssueOf trackId))
+    (if !(patches.filterMap (staticIssueOf space trackId)).isEmpty then
+      CheckOutcome.failed (patches.filterMap (staticIssueOf space trackId))
     else
-      match resolvePins trackId patches with
+      match resolvePins trackId patches extras with
       | .error issue => .failed [issue]
       | .ok resolved =>
           match loweredPins caps notes resolved legacyChecked with
           | .error err =>
               let pinIssue : CheckIssue := { stage := .pin, trackId := trackId, reason := err }
-              .failed (pinIssue :: adjudicate digest trackId notes vb ph patches)
+              .failed (pinIssue :: adjudicate digest trackId notes vb ph patches extras)
           | .ok pins =>
               let modelIssues : List CheckIssue :=
                 probe.modelErrors.map fun msg =>
                   { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
-              let idIssues := adjudicate digest trackId notes vb ph patches
+              let idIssues := adjudicate digest trackId notes vb ph patches extras
               let all := modelIssues ++ idIssues
               if all.isEmpty then .passed pins else .failed all) = _
   simp [hempty, hres, hlow]
@@ -570,53 +576,55 @@ theorem checkedProbe_lowering_failure_includes_identity_conflicts
 theorem checkedProbe_passed_iff_clean
     (digest : PinBase → String) (caps : RuntimeCapabilities)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List TrackPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
-    (pins : LoweredPins) :
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe = .passed pins ↔
-      (∀ p ∈ patches, p.anchorAligned = true) ∧
+    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (pins : LoweredPins)
+    (space : Space ElemId := emptySpace) (extras : SvsExtras := {}) :
+    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .passed pins ↔
+      (∀ p ∈ patches, p.alignedIn space = true) ∧
       ∃ resolved,
-        resolvePins trackId patches = .ok resolved ∧
+        resolvePins trackId patches extras = .ok resolved ∧
         loweredPins caps notes resolved legacyChecked = .ok pins ∧
         probe.modelErrors = [] ∧
-        adjudicate digest trackId notes vb ph patches = [] := by
+        adjudicate digest trackId notes vb ph patches extras = [] := by
   simpa [checkedProbeStages, List.filterMap_eq_nil_iff] using
-    checkedProbe_passed_iff_stages_clean digest caps trackId notes vb ph patches legacyChecked probe pins
+    checkedProbe_passed_iff_stages_clean digest caps trackId notes vb ph patches legacyChecked probe pins space extras
 
 -- ============================================================
 -- 7. `planRepatch` / `runRepatch`、`replacePin` 与 History 纪律
 -- ============================================================
 
-theorem applyPatchBatch_replayConsistent : History.ReplayConsistent applyPatchBatch := by
-  intro s cmd newWs resolved hex
-  simp only [applyPatchBatch, Except.ok.injEq, Prod.mk.injEq] at hex
-  rcases hex with ⟨rfl, rfl⟩
-  exact ⟨cmd, rfl⟩
+theorem svsCommand_replayConsistent :
+    History.ReplayConsistent (Command.executeReplay (V := PinNote) (Meta := Unit) (Extras := SvsExtras)
+      (Payload := PinPayload) defaultPatchIdMinter) :=
+  Command.executeReplay_replayConsistent defaultPatchIdMinter
 
 theorem planRepatch_all_degraded_empty_batch {Ph : Type}
     (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
-    (vb ph : Option String) (np : NotePhonemes Ph) (targets : List (TrackPatch × String))
+    (vb ph : Option String) (np : NotePhonemes Ph) (targets : List (SvsPatch × String))
+    (extras : SvsExtras := {})
     (hfail : ∀ target ∈ targets,
-      ∃ reason, planRepatchOne digest trackId notes vb ph np target.1 target.2 = .error reason) :
-    (planRepatch digest trackId notes vb ph np targets).discards = [] ∧
-      (planRepatch digest trackId notes vb ph np targets).attaches = [] :=
-  Generic.plan_all_degraded_empty (repatchPolicy digest trackId notes vb ph np) targets hfail
+      ∃ reason, planRepatchOne digest trackId notes vb ph np target.1 target.2 extras = .error reason) :
+    (planRepatch digest trackId notes vb ph np targets extras).discards = [] ∧
+      (planRepatch digest trackId notes vb ph np targets extras).attaches = [] :=
+  Generic.plan_all_degraded_empty (repatchPolicy digest trackId notes vb ph np extras) targets hfail
 
-theorem runRepatch_no_edge_when_all_degraded (h : PinHistory) (plan : RepatchPlan)
+theorem runRepatch_no_edge_when_all_degraded (h : SvsHistory) (trackId : TrackId) (plan : RepatchPlan)
     (pin : Option NodeId)
     (hdisc : plan.discards = []) (hatt : plan.attaches = []) :
-    runRepatch h plan pin = .ok h := by
+    runRepatch h trackId plan pin = .ok h := by
   simp [runRepatch, hdisc, hatt]
 
 theorem runRepatch_nonempty_single_edge_and_undo_restores
-    {sem : Nat → List TrackPatch} {h h' : PinHistory}
-    (hv : History.Valid applyPatchBatch sem h)
+    {sem : Nat → SvsWorkspace} {h h' : SvsHistory}
+    (hv : History.Valid (Command.executeReplay defaultPatchIdMinter) sem h)
     (hmax : 2 ≤ h.maxEdges) (htip : h.cursor = h.seq)
-    (plan : RepatchPlan) (pin : Option NodeId)
+    (trackId : TrackId) (plan : RepatchPlan) (pin : Option NodeId)
     (hne : plan.discards ≠ [] ∨ plan.attaches ≠ [])
-    (hrun : runRepatch h plan pin = .ok h') :
+    (hrun : runRepatch h trackId plan pin = .ok h') :
     h'.seq = h.seq + 1 ∧
     h'.cursor = h.seq + 1 ∧
-    ∃ hPrev, History.undo applyPatchBatch h' = .ok hPrev ∧ hPrev.present = h.present := by
+    ∃ hPrev, History.undo (Command.executeReplay defaultPatchIdMinter) h' = .ok hPrev ∧
+      hPrev.present = h.present := by
   have hcond : (plan.discards.isEmpty && plan.attaches.isEmpty) = false := by
     rcases hne with hd | ha
     · cases hdl : plan.discards with
@@ -627,125 +635,139 @@ theorem runRepatch_nonempty_single_edge_and_undo_restores
       | cons _ _ => simp
   unfold runRepatch at hrun
   rw [hcond] at hrun
-  exact Generic.run_single_edge_and_undo_restores applyPatchBatch applyPatchBatch_replayConsistent hv hmax htip
-    { discards := plan.discards, attaches := plan.attaches } pin (some "repatch") hrun
+  exact Generic.run_single_edge_and_undo_restores (Command.executeReplay defaultPatchIdMinter)
+    svsCommand_replayConsistent hv hmax htip _ pin (some "repatch") hrun
 
 theorem replacePin_rejects_downgrade {Ph : Type}
-    (digest : PinBase → String) (h : PinHistory) (trackId : TrackId)
+    (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)
     (notes : List PinNote) (vb ph : Option String) (np : NotePhonemes Ph)
-    (patchId newPatchId : String) (oldPatch : TrackPatch)
+    (patchId newPatchId : String) (oldPatch : SvsPatch)
     (oldDesc newDesc : Descriptor) (newPayload : PinPayload) (pin : Option NodeId)
-    (hfound : findAlivePatch h.present patchId = some oldPatch)
-    (hsem : oldPatch.semanticsImplemented = true)
-    (hdescOld : describePayload oldPatch.channel oldPatch.payload = .ok oldDesc)
-    (hdescNew : describePayload oldPatch.channel newPayload = .ok newDesc)
+    (extras : SvsExtras := {})
+    (htrack : Workspace.fetchTrack h.present trackId = .ok (SvsTrack.ofPatches trackId [oldPatch]))
+    (hfound : findAlivePatch [oldPatch] patchId = some oldPatch)
+    (hsem : oldPatch.semanticsImplemented extras = true)
+    (hch : oldPatch.pinChannel? = some .pitch)
+    (hdescOld : describePayload .pitch oldPatch.payload = .ok oldDesc)
+    (hdescNew : describePayload .pitch newPayload = .ok newDesc)
     (hnotOutput : newDesc.payloadSchema ≠ .modelOutputV1)
     (hdowngrade : payloadGeneration newDesc.payloadSchema < payloadGeneration oldDesc.payloadSchema) :
-    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin =
+    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin extras =
       .error (.pinSchemaDowngrade oldDesc.payloadSchema newDesc.payloadSchema) := by
   have hcant : canReplace oldDesc.payloadSchema newDesc.payloadSchema = false :=
     replacePin_no_downgrade oldDesc.payloadSchema newDesc.payloadSchema hdowngrade
   have hnotEq : (newDesc.payloadSchema == PayloadSchema.modelOutputV1) = false :=
     beq_false_of_ne hnotOutput
-  simp [replacePin, hfound, hsem, hdescOld, hdescNew, hcant, hnotEq]
+  unfold replacePin
+  simp only [htrack, SvsTrack.ofPatches, hfound, hsem, hch, hdescOld, hdescNew, hcant, hnotEq,
+    Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
 
 theorem replacePin_rejects_modelOutput_target {Ph : Type}
-    (digest : PinBase → String) (h : PinHistory) (trackId : TrackId)
+    (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)
     (notes : List PinNote) (vb ph : Option String) (np : NotePhonemes Ph)
-    (patchId newPatchId : String) (oldPatch : TrackPatch)
+    (patchId newPatchId : String) (oldPatch : SvsPatch)
     (oldDesc newDesc : Descriptor) (newPayload : PinPayload) (pin : Option NodeId)
-    (hfound : findAlivePatch h.present patchId = some oldPatch)
-    (hsem : oldPatch.semanticsImplemented = true)
-    (hdescOld : describePayload oldPatch.channel oldPatch.payload = .ok oldDesc)
-    (hdescNew : describePayload oldPatch.channel newPayload = .ok newDesc)
+    (extras : SvsExtras := {})
+    (htrack : Workspace.fetchTrack h.present trackId = .ok (SvsTrack.ofPatches trackId [oldPatch]))
+    (hfound : findAlivePatch [oldPatch] patchId = some oldPatch)
+    (hsem : oldPatch.semanticsImplemented extras = true)
+    (hch : oldPatch.pinChannel? = some .pitch)
+    (hdescOld : describePayload .pitch oldPatch.payload = .ok oldDesc)
+    (hdescNew : describePayload .pitch newPayload = .ok newDesc)
     (htarget : newDesc.payloadSchema = .modelOutputV1) :
-    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin =
+    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin extras =
       .error .outputExtractionRequired := by
   have hcant : canReplace oldDesc.payloadSchema .modelOutputV1 = false :=
     NeumeCore.replacePin_rejects_modelOutput_target oldDesc.payloadSchema
-  simp [replacePin, hfound, hsem, hdescOld, hdescNew, htarget, hcant]
+  unfold replacePin
+  simp only [htrack, SvsTrack.ofPatches, hfound, hsem, hch, hdescOld, hdescNew, htarget, hcant,
+    Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte, beq_iff_eq]
+
+theorem svsHistoryRun_single_edge {sem : Nat → SvsWorkspace} {h h' : SvsHistory}
+    (hv : History.Valid (Command.executeReplay defaultPatchIdMinter) sem h)
+    (hmax : 2 ≤ h.maxEdges) (htip : h.cursor = h.seq)
+    (cmd : SvsCommand) (pin : Option NodeId) (label : Option String)
+    (hrun : History.run (Command.executeReplay defaultPatchIdMinter) h cmd pin label = .ok h') :
+    h'.seq = h.seq + 1 ∧ h'.cursor = h.seq + 1 ∧
+    ∃ hPrev, History.undo (Command.executeReplay defaultPatchIdMinter) h' = .ok hPrev ∧
+      hPrev.present = h.present :=
+  Generic.run_single_edge_and_undo_restores (Command.executeReplay defaultPatchIdMinter)
+    svsCommand_replayConsistent hv hmax htip cmd pin label hrun
 
 theorem replacePin_single_edge_and_undo_restores {Ph : Type}
-    (digest : PinBase → String) {sem : Nat → List TrackPatch}
-    {h h' : PinHistory} (hv : History.Valid applyPatchBatch sem h)
+    (digest : PinBase → String) {sem : Nat → SvsWorkspace}
+    {h h' : SvsHistory} (hv : History.Valid (Command.executeReplay defaultPatchIdMinter) sem h)
     (hmax : 2 ≤ h.maxEdges) (htip : h.cursor = h.seq)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String) (np : NotePhonemes Ph)
     (patchId newPatchId : String) (newPayload : PinPayload) (pin : Option NodeId)
-    (outSchema : PayloadSchema)
-    (hrep : replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin =
+    (outSchema : PayloadSchema) (extras : SvsExtras := {})
+    (hrep : replacePin digest h trackId notes vb ph np patchId newPatchId newPayload pin extras =
       .ok (h', newPatchId, outSchema)) :
     h'.seq = h.seq + 1 ∧
     h'.cursor = h.seq + 1 ∧
-    ∃ hPrev, History.undo applyPatchBatch h' = .ok hPrev ∧ hPrev.present = h.present := by
+    ∃ hPrev, History.undo (Command.executeReplay defaultPatchIdMinter) h' = .ok hPrev ∧
+      hPrev.present = h.present := by
   unfold replacePin at hrep
-  cases hfound : findAlivePatch h.present patchId with
-  | none => simp [hfound] at hrep
-  | some oldPatch =>
-      rw [hfound] at hrep
-      cases hsem : oldPatch.semanticsImplemented with
-      | false => simp [hsem] at hrep
-      | true =>
-          simp only [hsem, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrep
-          cases hdo : describePayload oldPatch.channel oldPatch.payload with
-          | error e => rw [hdo] at hrep; cases hrep
-          | ok oldDesc =>
-              cases hdn : describePayload oldPatch.channel newPayload with
-              | error e => rw [hdo, hdn] at hrep; cases hrep
-              | ok newDesc =>
-                  rw [hdo, hdn] at hrep
-                  dsimp only at hrep
-                  by_cases hcan : canReplace oldDesc.payloadSchema newDesc.payloadSchema
-                  · simp only [hcan, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrep
-                    cases hexp : expressible notes np oldPatch.noteId newPayload with
-                    | error e => rw [hexp] at hrep; cases hrep
-                    | ok _ =>
-                        rw [hexp] at hrep
-                        cases hbase : deriveBase trackId notes vb ph oldPatch.noteId newDesc with
-                        | error e => rw [hbase] at hrep; cases hrep
-                        | ok freshBase =>
-                            rw [hbase] at hrep
-                            dsimp only at hrep
-                            cases hrun : History.run applyPatchBatch h
-                                { discards := [oldPatch.id]
-                                  attaches :=
-                                    [{ id := newPatchId
-                                       trackId := oldPatch.trackId
-                                       noteId := oldPatch.noteId
-                                       channel := oldPatch.channel
-                                       anchorAligned := oldPatch.anchorAligned
-                                       baseDigest := digest freshBase
-                                       payload := newPayload }] }
-                                pin (some "replace_pin") with
-                            | error he =>
-                                rw [hrun] at hrep
-                                cases he <;> simp at hrep
-                            | ok nextH =>
-                                rw [hrun] at hrep
-                                cases hrep
-                                exact Generic.run_single_edge_and_undo_restores applyPatchBatch applyPatchBatch_replayConsistent hv hmax htip _ pin
-                                  (some "replace_pin") hrun
-                  · simp only [hcan, Bool.not_false, ↓reduceIte] at hrep
-                    by_cases hmod : newDesc.payloadSchema == PayloadSchema.modelOutputV1
-                    · simp [hmod] at hrep
-                    · simp [hmod] at hrep
+  split at hrep <;> try cases hrep
+  next track hft =>
+    split at hrep <;> try cases hrep
+    next oldPatch hfound =>
+      by_cases hsem : oldPatch.semanticsImplemented extras = true
+      · simp only [hsem, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrep
+        cases hch : oldPatch.pinChannel? with
+        | none => simp [hch] at hrep
+        | some ch =>
+            rw [hch] at hrep
+            cases hdo : describePayload ch oldPatch.payload with
+            | error e => simp [hdo] at hrep
+            | ok oldDesc =>
+                cases hdn : describePayload ch newPayload with
+                | error e => simp [hdo, hdn] at hrep
+                | ok newDesc =>
+                    simp only [hdo, hdn] at hrep
+                    by_cases hcan : canReplace oldDesc.payloadSchema newDesc.payloadSchema = true
+                    · simp only [hcan] at hrep
+                      cases hexp : expressible notes np oldPatch.noteId newPayload with
+                      | error e => simp [hexp] at hrep
+                      | ok _ =>
+                          cases hbase : deriveBase trackId notes vb ph oldPatch.noteId newDesc with
+                          | error e => simp [hexp, hbase] at hrep
+                          | ok freshBase =>
+                              simp only [hexp, hbase] at hrep
+                              cases hrun : History.run (Command.executeReplay defaultPatchIdMinter) h
+                                  _ pin (some "replace_pin") with
+                              | error he => rw [hrun] at hrep; cases he <;> simp at hrep
+                              | ok nextH =>
+                                  rw [hrun] at hrep
+                                  cases hrep
+                                  exact svsHistoryRun_single_edge hv hmax htip _ pin (some "replace_pin") hrun
+                    · by_cases hout : newDesc.payloadSchema = .modelOutputV1
+                      · simp only [hout] at hcan hrep
+                        simp [hcan] at hrep
+                      · simp [hcan, beq_false_of_ne hout] at hrep
+      · simp [hsem] at hrep
 
 theorem replacePin_stalePin_rejected {Ph : Type}
-    (digest : PinBase → String) (h : PinHistory) (trackId : TrackId)
+    (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)
     (notes : List PinNote) (vb ph : Option String) (np : NotePhonemes Ph)
-    (patchId newPatchId : String) (oldPatch : TrackPatch)
+    (patchId newPatchId : String) (oldPatch : SvsPatch)
     (oldDesc newDesc : Descriptor) (newPayload : PinPayload)
-    (freshBase : PinBase) (pin : NodeId)
-    (hfound : findAlivePatch h.present patchId = some oldPatch)
-    (hsem : oldPatch.semanticsImplemented = true)
-    (hdescOld : describePayload oldPatch.channel oldPatch.payload = .ok oldDesc)
-    (hdescNew : describePayload oldPatch.channel newPayload = .ok newDesc)
+    (freshBase : PinBase) (pin : NodeId) (extras : SvsExtras := {})
+    (htrack : Workspace.fetchTrack h.present trackId = .ok (SvsTrack.ofPatches trackId [oldPatch]))
+    (hfound : findAlivePatch [oldPatch] patchId = some oldPatch)
+    (hsem : oldPatch.semanticsImplemented extras = true)
+    (hch : oldPatch.pinChannel? = some .pitch)
+    (hdescOld : describePayload .pitch oldPatch.payload = .ok oldDesc)
+    (hdescNew : describePayload .pitch newPayload = .ok newDesc)
     (hcan : canReplace oldDesc.payloadSchema newDesc.payloadSchema = true)
     (hexp : expressible notes np oldPatch.noteId newPayload = .ok ())
     (hbase : deriveBase trackId notes vb ph oldPatch.noteId newDesc = .ok freshBase)
     (hne : pin ≠ h.cursor) :
-    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload (some pin) =
+    replacePin digest h trackId notes vb ph np patchId newPatchId newPayload (some pin) extras =
       .error (.stalePin pin h.cursor) := by
-  simp [replacePin, hfound, hsem, hdescOld, hdescNew, hcan, hexp, hbase,
-    History.run_stalePin applyPatchBatch h _ _ hne]
+  unfold replacePin
+  simp only [htrack, SvsTrack.ofPatches, hfound, hsem, hch, hdescOld, hdescNew, hcan, hexp, hbase,
+    Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+    History.run_stalePin (Command.executeReplay defaultPatchIdMinter) h _ _ hne]
 
 end NeumeCore.PinLifecycle

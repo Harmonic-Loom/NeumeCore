@@ -29,8 +29,8 @@ private abbrev TestPort := PortRef String String
 private abbrev TestWs := Workspace NoteVal Unit Unit TestPayload
 private abbrev TestTrack := Track NoteVal Unit Unit TestPayload
 private abbrev TestPatch := EditPatch TestPayload
-private abbrev TestChannel := ChannelSpec NoteVal Unit Unit TestPayload TestBase TestErr String String TestPayload
-private abbrev TestRegistry := ChannelRegistry NoteVal Unit Unit TestPayload TestBase TestErr String String TestPayload
+private abbrev TestChannel := ChannelSpec TestWs TestPayload TestBase TestErr String String TestPayload
+private abbrev TestRegistry := ChannelRegistry TestWs TestPayload TestBase TestErr String String TestPayload
 private abbrev TestVerdict := Verdict TestPayload TestErr String String TestPayload
 
 private def digestFn (base : TestBase) : String := s!"sha:{base}"
@@ -137,7 +137,7 @@ private def mkOrdinalPatch (tid : TrackId) (channel : String) (nid : ElemId) (ve
 
 private def attachOne (ws : TestWs) (idx : Nat) (p : TestPatch) :
     IO (TestWs × TestPatch) :=
-  unwrapOk s!"attachPatch {idx}" (Workspace.attachPatch defaultPatchIdMinter ws.editVersion idx ws p)
+  unwrapOk s!"attachPatch {idx}" (Workspace.attachPatch defaultPatchIdMinter ws.nextPatchSeq idx ws p)
 
 private def baseWorkspace : IO TestWs := do
   let ws0 : TestWs := Workspace.empty "ws-resolve" () () 480 (some (100 : Coord))
@@ -210,13 +210,13 @@ def run : IO Unit := do
         , (some "p_c2", "pitch") ]
       check "R04 first entry is transport error"
         (entries.head?.map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
-        (some (CheckEntryKind.transport (.transportError (.unknownRef "ghost"))))
+        (some (Generic.CheckEntryKind.transport (.transportError (.unknownRef "ghost"))))
       check "R04 unknown channel recorded"
         ((entries[2]?).map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
-        (some (CheckEntryKind.unknownChannel (ProjErr := TestErr)))
+        (some (Generic.CheckEntryKind.unknownChannel (ProjErr := TestErr)))
       check "R04 projection failed recorded"
         ((entries[3]?).map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
-        (some (CheckEntryKind.projectionFailed "projection_boom"))
+        (some (Generic.CheckEntryKind.projectionFailed "projection_boom"))
 
   -- R05：:probe 阶段豁免静态 digest（projection 恒错、底料漂移仍通过并原样 fold）
   let ws5a ← insertNote ws0 "vocal" "n1" none 0 480 "la"

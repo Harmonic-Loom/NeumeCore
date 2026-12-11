@@ -73,12 +73,26 @@ private def npShort : NotePhonemes String
   | "n1b" => some ["a"]
   | _ => none
 
-private def mkHistory (patches : List TrackPatch) : PinHistory :=
-  { nodes := [(0, { parent := none, record := none, checkpoint := some patches })]
+private def mkPatch (id noteId : String) (ch : PinChannel) (digest : String)
+    (payload : PinPayload) : SvsPatch :=
+  EditPatch.mkSvs id "vocal" noteId ch digest payload
+
+private def mkWorkspace (patches : List SvsPatch) : SvsWorkspace :=
+  let base := Workspace.empty "test" () {}
+  let ws := match Workspace.addTrack base { id := "vocal", kind := .vocal, metadata := (), extras := {} } with
+    | .ok w => w
+    | .error _ => base
+  match Workspace.attachPatches defaultPatchIdMinter ws patches with
+  | .ok (w, _) => w
+  | .error _ => ws
+
+private def mkHistory (patches : List SvsPatch) : SvsHistory :=
+  let ws := mkWorkspace patches
+  { nodes := [(0, { parent := none, record := none, checkpoint := some ws })]
     cursor := 0
     seq := 0
     rootSeq := 0
-    present := patches
+    present := ws
     checkpointInterval := 100
     maxEdges := 100 }
 
@@ -211,16 +225,15 @@ def run : IO Unit := do
       .error (.unsupportedPinSchema .scorePitchV2))
 
   -- PL17–PL19: adjudicate 与三阶段 checkedProbe
-  let staleOutPatch : TrackPatch :=
-    { id := "out1", trackId := "vocal", noteId := "missing", channel := .pitch
-      baseDigest := "stale", payload := .modelOutputV1 .pitch (.pitch [(0, 60)]) }
+  let staleOutPatch : SvsPatch :=
+    mkPatch "out1" "missing" .pitch "stale" (.modelOutputV1 .pitch (.pitch [(0, 60)]))
   check "PL17 adjudicate skips modelOutputV1 patches"
     (adjudicate testDigest "vocal" notes none none [staleOutPatch])
     []
 
-  let deadPatch : TrackPatch :=
-    { id := "dead1", trackId := "vocal", noteId := "n1", channel := .pitch
-      anchorAligned := false, baseDigest := "stale", payload := .scorePitchV2 [(0, 60)] }
+  -- 默认 space 无存活音符，ordinal 锚未对齐
+  let deadPatch : SvsPatch :=
+    mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, 60)])
   check "PL18 checkedProbe static transport vetoes before lowering"
     (checkedProbe testDigest {} "vocal" notes none none [deadPatch] {} {})
     (.failed [{ stage := .static, trackId := "vocal", patchId := some "dead1",
@@ -230,25 +243,26 @@ def run : IO Unit := do
     match deriveBase "vocal" notes none (some "ph/1") "n1b" (describe .phonemeDurationV2) with
     | .ok b => testDigest b
     | .error _ => ""
-  let driftedDurPatch : TrackPatch :=
-    { id := "dur1", trackId := "vocal", noteId := "n1b", channel := .duration
-      baseDigest := oldCoDigest, payload := driftedDurPayload }
+  let driftedDurPatch : SvsPatch :=
+    mkPatch "dur1" "n1b" .duration oldCoDigest driftedDurPayload
+  let liveSpace : Space ElemId :=
+    { ids := ["n1", "n1b"], seen := ["n1", "n1b"], version := 0, baseVersion := 0, log := [] }
   check "PL19 checkedProbe aggregates both lowering pin error and probe identity conflict"
-    (checkedProbe testDigest {} "vocal" brokenGroupNotes none (some "ph/1") [driftedDurPatch] {} {})
+    (checkedProbe testDigest {} "vocal" brokenGroupNotes none (some "ph/1") [driftedDurPatch] {} {}
+      liveSpace)
     (.failed
       [{ stage := .pin, trackId := "vocal", reason := .segmentRefMismatch "n1b" ⟨"n1", 1, 0⟩ },
        { stage := .probe, trackId := "vocal", patchId := some "dur1",
          noteId := some "n1b", channel := some .duration, reason := .baseChanged }])
 
   -- PL20–PL22: planRepatch / runRepatch / replacePin 与 History 集成
-  let badPitchPatch : TrackPatch :=
-    { id := "badp", trackId := "vocal", noteId := "n1", channel := .pitch
-      baseDigest := "stale", payload := .scorePitchV2 [(999, 60)] }
+  let badPitchPatch : SvsPatch :=
+    mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, 60)])
   let hBad := mkHistory [badPitchPatch]
   let planAllDeg := planRepatch testDigest "vocal" notes none none npTwo [(badPitchPatch, "badp2")]
   check "PL20 all-degraded repatch emits zero history edges"
     (planAllDeg.discards, planAllDeg.attaches,
-      runRepatch hBad planAllDeg (some 0) == .ok hBad)
+      runRepatch hBad "vocal" planAllDeg (some 0) == .ok hBad)
     ([], [], true)
 
   let hMix := mkHistory [driftedDurPatch, badPitchPatch]
@@ -256,8 +270,8 @@ def run : IO Unit := do
     planRepatch testDigest "vocal" brokenGroupNotes none (some "ph/1") npTwo
       [(driftedDurPatch, "dur2"), (badPitchPatch, "badp2")]
   let repatchRes := do
-    let h1 ← runRepatch hMix planMix (some 0)
-    let h0 ← History.undo applyPatchBatch h1
+    let h1 ← runRepatch hMix "vocal" planMix (some 0)
+    let h0 ← History.undo (Command.executeReplay defaultPatchIdMinter) h1
     pure (h1.seq, planMix.results, h0.present == hMix.present)
   check "PL21 mixed repatch commits single edge, redirects duration, preserves degraded, undoes in 1 step"
     (match repatchRes with | .ok x => some x | .error _ => none)
@@ -266,15 +280,14 @@ def run : IO Unit := do
        { patchId := "badp", status := .degraded (.pitchOffsetOutOfRange "n1" 999 480) }],
       true))
 
-  let legacyPitchPatch : TrackPatch :=
-    { id := "lp1", trackId := "vocal", noteId := "n1", channel := .pitch
-      baseDigest := "old", payload := .pitchPointsV1 [(0, 60)] }
+  let legacyPitchPatch : SvsPatch :=
+    mkPatch "lp1" "n1" .pitch "old" (.pitchPointsV1 [(0, 60)])
   let hRep := mkHistory [legacyPitchPatch]
   let v2NewPayload := PinPayload.scorePitchV2 [(0, 64)]
   let repOutcome :=
     match replacePin testDigest hRep "vocal" notes none none npTwo "lp1" "vp2" v2NewPayload (some 0) with
     | .ok (h1, newId, schema) =>
-        match History.undo applyPatchBatch h1 with
+        match History.undo (Command.executeReplay defaultPatchIdMinter) h1 with
         | .ok h0 => some (h1.seq, newId, schema, h0.present == hRep.present)
         | .error _ => none
     | .error _ => none
