@@ -1,7 +1,8 @@
 # NeumeCore：可执行的数学内核
 
-这是 Neume 语言无关语义内核的 Lean 4 参考实现。目标是让另一个 Agent **只读 Lean
-源码**即可复现确定性的编辑语义，而不是翻译整个宿主工程，也不要求逐比特复刻原实现。
+[Neume范式](https://github.com/GES233/EquinoxEditor) 语言无关语义内核的 Lean 4 参考实现。
+
+目标是让另一个 Agent **只读 Lean 源码**即可复现确定性的编辑语义。
 
 ## 从这里开始
 
