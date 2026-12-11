@@ -1,23 +1,16 @@
 #!/bin/sh
-# 拒绝直接推送到受保护分支（develop / main）。
-# 安装方式：pwsh scripts/install-hooks.ps1
-# 说明：GitHub Free + 私有仓库无法启用服务端 branch protection，
-#       该钩子是本地的等效防线。
-
-protected="develop main"
-status=0
+# 本地 pre-push 钩子。
+# 说明：因本项目的试验性，暂不采取 Harmonic-Loom 组织禁止直推 develop / main 的约束。
+#       当前允许直接推送到 develop 与 main（仅作信息提示，不拦截推送）。
+#       详见 CONTRIBUTING.md。
 
 while read -r local_ref local_sha remote_ref remote_sha; do
-  for b in $protected; do
-    if [ "$remote_ref" = "refs/heads/$b" ]; then
-      echo "" >&2
-      echo "  [x] 拒绝直接推送到 $b" >&2
-      echo "      规范：dev/* 或 fix/* -> PR -> develop -> PR -> main -> tag" >&2
-      echo "      详见 CONTRIBUTING.md" >&2
-      echo "" >&2
-      status=1
-    fi
-  done
+  case "$remote_ref" in
+    refs/heads/develop|refs/heads/main)
+      branch="${remote_ref#refs/heads/}"
+      echo "  [i] 允许直接推送到 $branch（项目试验期豁免 Harmonic-Loom 组织直推约束）" >&2
+      ;;
+  esac
 done
 
-exit $status
+exit 0

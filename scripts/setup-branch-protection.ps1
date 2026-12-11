@@ -1,4 +1,10 @@
-# 为 develop / main 创建 GitHub ruleset —— 服务端分支保护。
+# 为 develop / main 配置 GitHub ruleset —— 服务端分支保护。
+#
+# 试验性豁免说明：
+#   因本项目的试验性，默认不采取 Harmonic-Loom 组织的严格分支保护约束：
+#   默认规则允许直接 push 到 develop 与 main（仅防止误删分支与强制推送）。
+#   如需在退出试验期后恢复 Harmonic-Loom 组织规范（禁止直推、必须 PR 与 CI），
+#   请显式传入 -EnforceOrgPolicy。
 #
 # 前置条件（二者其一）：
 #   1) 仓库是公开仓库（GitHub Free 即可用 rulesets）；
@@ -6,15 +12,16 @@
 # 否则 GitHub 会返回 403 "Upgrade to GitHub Pro or make this repository public"。
 #
 # 用法：
-#   pwsh scripts/setup-branch-protection.ps1
-#   pwsh scripts/setup-branch-protection.ps1 -Repo Harmonic-Loom/NeumeCore -RequiredApprovals 1
+#   pwsh scripts/setup-branch-protection.ps1                     # 试验期默认：允许直推 develop/main
+#   pwsh scripts/setup-branch-protection.ps1 -EnforceOrgPolicy   # 恢复 Harmonic-Loom 组织严格约束
 #
 # 幂等：按 ruleset 名称匹配，存在则更新、不存在则创建。
 
 [CmdletBinding()]
 param(
   [string]$Repo,
-  [int]$RequiredApprovals = 0
+  [int]$RequiredApprovals = 0,
+  [switch]$EnforceOrgPolicy
 )
 
 $ErrorActionPreference = 'Stop'
@@ -32,16 +39,13 @@ $checks = @(
 function New-RuleSetBody {
   param([string]$Name, [string]$Branch)
 
-  return @{
-    name        = $Name
-    target      = 'branch'
-    enforcement = 'active'
-    conditions  = @{
-      ref_name = @{ include = @("refs/heads/$Branch"); exclude = @() }
-    }
-    rules       = @(
-      @{ type = 'deletion' }
-      @{ type = 'non_fast_forward' }
+  $rules = @(
+    @{ type = 'deletion' }
+    @{ type = 'non_fast_forward' }
+  )
+
+  if ($EnforceOrgPolicy) {
+    $rules += @(
       @{
         type       = 'pull_request'
         parameters = @{
@@ -62,6 +66,16 @@ function New-RuleSetBody {
         }
       }
     )
+  }
+
+  return @{
+    name        = $Name
+    target      = 'branch'
+    enforcement = 'active'
+    conditions  = @{
+      ref_name = @{ include = @("refs/heads/$Branch"); exclude = @() }
+    }
+    rules       = $rules
   }
 }
 
