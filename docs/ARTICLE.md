@@ -1,6 +1,6 @@
 # 从编辑器语义到可执行数学：Neume 内核形式化笔记
 
-> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）与跨层手势降级联动的可执行实现与机器检查证明（52 个 `.lean` 文件、385 条公开定理 / 含私有引理 574 条、425 项可执行检查，0 `sorry`，零外部依赖）。
+> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存）的可执行实现与机器检查证明（84 个 `.lean` 文件、488 条公开定理 / 含私有引理 675 条、505 项可执行检查，0 `sorry`，零外部依赖）。
 
 ## 摘要
 
@@ -50,7 +50,7 @@ Warp 足够小，却包含编辑器内核的典型困难：部分性、复合、
 
 另一处测试也反过来校正了书写测试的人：一组两段 Warp 的复合定义域是 `[1,2]`，像为 `[10,14]`，最初把内点 `3/2` 的像 `12` 误写成区间起点像，运行后即刻暴露。
 
-这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **487 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 42 + History 44 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 20 + PinLifecycle 23 + Output 20 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 43）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照；未来需要跨语言自动差分时，可直接从同一套 Lean 入口导出 JSON conformance vectors。
+这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **505 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 42 + History 44 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 20 + PinLifecycle 23 + Output 20 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照；未来需要跨语言自动差分时，可直接从同一套 Lean 入口导出 JSON conformance vectors。
 
 ## 6. Warp 代数律、求值与区间完备刻画
 
@@ -153,10 +153,12 @@ D4 把 pin 的持久化身份抽成 [Pin.lean](<../NeumeCore/SVS/Pin.lean>) 与 
 
 在 D4 静态底料之后，内核继续补齐了四层核心编排语义：
 
-1. **D4 Pin 生命周期编排**（[PinLifecycle.lean](<../NeumeCore/SVS/PinLifecycle.lean>)、[PinLifecycleLaws.lean](<../NeumeCore/SVS/PinLifecycleLaws.lean>)，35 条公开定理）：把 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`expressible` / `redirect`、完整 `Lower.lower`（非输出 later-write-wins 与输出 `ambiguousOutputPins` 拒绝）、`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe`（静态短路、lowering 失败仍聚合身份冲突），以及 `repatch`（全降级零边、混合单边）与 `replacePin` 接入 `History` 一步 undo 精确还原。
+1. **D4 Pin 生命周期编排**（[PinLifecycle.lean](<../NeumeCore/SVS/PinLifecycle.lean>)、[PinLifecycleLaws.lean](<../NeumeCore/SVS/PinLifecycleLaws.lean>)，36 条公开定理）：把 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`expressible` / `redirect`、完整 `Lower.lower`（非输出 later-write-wins 与输出 `ambiguousOutputPins` 拒绝）、`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe`（静态短路、lowering 失败仍聚合身份冲突），以及 `repatch`（全降级零边、混合单边）与 `replacePin` 接入统一 `SvsHistory` 一步 undo 精确还原。
 2. **D5 模型输出干预与级联管线**（[Output.lean](<../NeumeCore/SVS/Output.lean>)、[OutputLaws.lean](<../NeumeCore/SVS/OutputLaws.lean>)，35 条公开定理）：建模 `model_output_v1` 局部投影、精确有理数线性插值、`merge` 同阶段快照隔离与上游否决、`OutputPipeline`（Duration → Pitch → Result 级联且 pitch 失败保留 duration 投影）以及 `OutputEditor` 与 `replace_pin` 共同构成的 legacy/v2 ↔ `modelOutputV1` 双向隔离墙。
 3. **轻量纯状态机三件套**（[RuntimeSpec.lean](<../NeumeCore/SVS/RuntimeSpec.lean>)、[RuntimeSpecLaws.lean](<../NeumeCore/SVS/RuntimeSpecLaws.lean>)，27 条公开定理）：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 `solo`/`mute` 路由矩阵（载荷无关性）、以及 `GlobalsGate` 无短路门禁与 `TrackGlobals` 合并/无壳清理/无变化不落边。
-4. **跨层手势降级联动**（[Gestures.lean](<../NeumeCore/SVS/Gestures.lean>)、[GesturesLaws.lean](<../NeumeCore/SVS/GesturesLaws.lean>)，14 条公开定理）：把 `SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、被吸收 pin 重定签并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）与 `DragNoteAcrossTracks`（清除 melisma 旗标、源 pin 守恒进墓地且零迁移）全部接回 D1/D4/D5 与单边 `History` undo。
+4. **跨层手势降级联动**（[Gestures.lean](<../NeumeCore/SVS/Gestures.lean>)、[GesturesLaws.lean](<../NeumeCore/SVS/GesturesLaws.lean>)，11 条公开定理）：把 `SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、被吸收 pin 由原生 `Transport` 重定签并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）与 `DragNoteAcrossTracks`（清除 melisma 旗标、源 pin 被判死进墓地且零迁移）编译为标准 `SvsCommand.batch`，接回 D1/D4/D5 与单边 `SvsHistory` undo。
+
+与这几层并行，`SVS/Workspace` 把原先分散在 `PinLifecycle` 与 `Gestures` 的平行状态收敛为唯一的 `SvsWorkspace` / `SvsHistory`：Patch 的锚点对齐不再存布尔字段，而是按 `Space` 与写时 `Transport` 现场推导，手势因此只剩「规划命令」一件事。`Generic/` 侧补上不依赖 SVS 类型的公共编排：[`Artifact`](<../NeumeCore/Generic/Artifact.lean>)（候选/已验证产物门禁）、[`StageGraph`](<../NeumeCore/Generic/StageGraph.lean>)（含独立 Result 节点的 N 阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值，与参考递归求值逐点等价）与 [`ContentCache`](<../NeumeCore/Generic/ContentCache.lean>)（`StepKey` / `BlobRef` / `cachedRun`，命中前校验引用仍存活）。
 
 ## 18. 接下来往哪里走
 
