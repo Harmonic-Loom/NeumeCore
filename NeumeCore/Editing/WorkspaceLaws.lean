@@ -10,7 +10,7 @@ C2 核心形式化不变量与定理证明（串接 A3 `SpaceLaws`、B1/B2 `Warp
 2. 写时 Transport 与 Tempo Echo 的 Patch 守恒律（无静默丢失）。
 3. Tempo Echo 隔离与不双移定理（未触及 tempo 为空操作、同批触及轨跳过、音频轨跳过、非 `:frame` 锚原样保留、复用 B2 `tempoShift_valid`）。
 4. `Workspace.Valid` 命名空间隔离、`Space.Valid` 与 `editVersion` 演进律（覆盖全部工作区写入口）。
-5. `Command.execute` 全 11 种命令的重放幂等定理（`execute_idempotent` / `executeReplay_replayConsistent`）。
+5. `Command.execute` 全 11 种命令的重放一致性定理（`execute_idempotent` / `executeReplay_replayConsistent`）。
 6. 端到端实例化 `History (Workspace ...) (Command ...)`，直接继承 C1 全部历史树定理。
 -/
 
@@ -1729,7 +1729,7 @@ theorem Workspace.applyBatches_valid {V Meta Extras Payload : Type}
               exact ⟨hv4, hev4.trans (hev3.trans hev2s)⟩
 
 -- ============================================================
--- 6. Command.execute 重放幂等定理与合法性保持
+-- 6. Command.execute 重放一致性定理与合法性保持
 -- ============================================================
 
 private theorem mintPatchId_idempotent {Payload : Type}
@@ -1849,7 +1849,7 @@ theorem Workspace.attachPatches_idempotent {V Meta Extras Payload : Type}
 /--
 §12.4 核心桥梁定理：
 对全部 11 种命令与任意 `expectedVersion`，只要 `execute` 成功返回 `(ws', resolved)`，
-在原状态 `ws` 上以重放模式再跑 `executeReplay minter ws resolved` 必严格幂等地返回 `(ws', resolved)`。
+在原状态 `ws` 上以重放模式再跑 `executeReplay minter ws resolved` 必返回 `(ws', resolved)`。
 -/
 theorem Command.execute_idempotent {V Meta Extras Payload : Type}
     (minter : PatchIdMinter)

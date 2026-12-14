@@ -270,6 +270,6 @@ def run : IO Unit := do
       checkExcept "FT10 fractional NTSC frameRate stays exact"
         (Warp.mapInterval w 0 30) (.ok (.ok ((0 : Coord), 60)))
 
-  IO.println "All 42 NeumeCore WarpProvider checks passed."
+  IO.println "All 48 NeumeCore WarpProvider checks passed."
 
 end NeumeCore.WarpProviderChecks

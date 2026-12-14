@@ -86,6 +86,29 @@ theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
     (checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras) <;>
     simp [Generic.PipelineOutcome.fold]
 
+def planRepatchAux {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
+    (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
+    (notePhonemes : NotePhonemes Ph) (discards : List String) (attaches : List SvsPatch)
+    (results : List RepatchItemResult) (extras : SvsExtras := {}) :
+    List (SvsPatch × String) → RepatchPlan
+  | [] =>
+      { discards := discards.reverse
+        attaches := attaches.reverse
+        results := results.reverse }
+  | (patch, newId) :: rest =>
+      match planRepatchOne digest trackId notes voicebankDigest phonologyDigest
+          notePhonemes patch newId extras with
+      | .ok (replacement, redirected) =>
+          let res : RepatchItemResult :=
+            { patchId := patch.pid, status := .repatched redirected }
+          planRepatchAux digest trackId notes voicebankDigest phonologyDigest notePhonemes
+            (patch.pid :: discards) (replacement :: attaches) (res :: results) extras rest
+      | .error reason =>
+          let res : RepatchItemResult :=
+            { patchId := patch.pid, status := .degraded reason }
+          planRepatchAux digest trackId notes voicebankDigest phonologyDigest notePhonemes
+            discards attaches (res :: results) extras rest
+
 theorem planRepatchAux_eq_generic {Ph : Type} (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
     (np : NotePhonemes Ph) (targets : List (SvsPatch × String))

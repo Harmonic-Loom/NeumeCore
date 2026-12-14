@@ -62,6 +62,8 @@ inductive LifecycleError where
   | missingPinSemantics
   | pinBaseSchemaMismatch (expected actual : BaseSchema)
   | stalePin (expected current : NodeId)
+  | commitFailed (reason : HistoryError WorkspaceError)
+  | wrongTrack (expected actual : TrackId)
   | staticTransportFailed (reason : DeadReason)
   | modelProbeFailed (reason : String)
   deriving Repr, DecidableEq
@@ -638,7 +640,9 @@ def planRepatchOne {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
     (notePhonemes : NotePhonemes Ph) (patch : SvsPatch) (newPatchId : String)
     (extras : SvsExtras := {}) :
     Except LifecycleError (SvsPatch × Bool) :=
-  if !patch.semanticsImplemented extras then
+  if patch.trackId != trackId then
+    .error (.wrongTrack trackId patch.trackId)
+  else if !patch.semanticsImplemented extras then
     .error .missingPinSemantics
   else
     match patch.pinChannel? with
@@ -659,29 +663,6 @@ def planRepatchOne {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
                         baseDigest := digest freshBase
                         payload := effectivePayload }
                     .ok (replacement, redirected)
-
-def planRepatchAux {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
-    (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
-    (notePhonemes : NotePhonemes Ph) (discards : List String) (attaches : List SvsPatch)
-    (results : List RepatchItemResult) (extras : SvsExtras := {}) :
-    List (SvsPatch × String) → RepatchPlan
-  | [] =>
-      { discards := discards.reverse
-        attaches := attaches.reverse
-        results := results.reverse }
-  | (patch, newId) :: rest =>
-      match planRepatchOne digest trackId notes voicebankDigest phonologyDigest
-          notePhonemes patch newId extras with
-      | .ok (replacement, redirected) =>
-          let res : RepatchItemResult :=
-            { patchId := patch.pid, status := .repatched redirected }
-          planRepatchAux digest trackId notes voicebankDigest phonologyDigest notePhonemes
-            (patch.pid :: discards) (replacement :: attaches) (res :: results) extras rest
-      | .error reason =>
-          let res : RepatchItemResult :=
-            { patchId := patch.pid, status := .degraded reason }
-          planRepatchAux digest trackId notes voicebankDigest phonologyDigest notePhonemes
-            discards attaches (res :: results) extras rest
 
 /-- 批量重挂计划（对照 `Editor.plan_repatch/6`）。 -/
 def repatchPolicy {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
@@ -704,19 +685,28 @@ def planRepatch {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
     (repatchPolicy digest trackId notes voicebankDigest phonologyDigest notePhonemes extras) targets
   ⟨batch.discards, batch.attaches, batch.reports⟩
 
-/--
-执行 repatch 计划（对照 `Editor.run_repatch/3`）：
-- 全降级（`discards = [] ∧ attaches = []`）不产生任何历史边；
-- 否则通过 `Command.repatchPatches` 在单一历史边内原子完成全部 discard + attach。
--/
-def runRepatch (h : SvsHistory) (trackId : TrackId) (plan : RepatchPlan) (pin : Option NodeId := none) :
-    Except (HistoryError WorkspaceError) SvsHistory :=
-  if plan.discards.isEmpty && plan.attaches.isEmpty then
-    .ok h
-  else
-    History.run (Command.executeReplay defaultPatchIdMinter) h
-      (.repatchPatches (plan.discards.map fun pid => (trackId, pid, "repatch")) plan.attaches "Repatch")
-      pin (some "repatch")
+def prepareRepatch {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
+    (trackId : TrackId) (vb ph : Option String) (np : NotePhonemes Ph)
+    (targets : List (PatchId × PatchId)) (pin : NodeId) : Except LifecycleError RepatchPlan := do
+  if pin != h.cursor then throw (.stalePin pin h.cursor)
+  let track ← (Workspace.fetchTrack h.present trackId).mapError fun _ => .unknownTrack trackId
+  let patches ← fetchAlivePatches track.patches (targets.map Prod.fst)
+  return planRepatch digest trackId (SvsTrack.notes track) vb ph np (patches.zip (targets.map Prod.snd)) track.extras
+
+def runRepatch {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
+    (trackId : TrackId) (vb ph : Option String) (np : NotePhonemes Ph)
+    (targets : List (PatchId × PatchId)) (pin : NodeId) :
+    Except LifecycleError (SvsHistory × RepatchPlan) :=
+  match prepareRepatch digest h trackId vb ph np targets pin with
+  | .error err => .error err
+  | .ok plan =>
+    if plan.discards.isEmpty && plan.attaches.isEmpty then .ok (h, plan)
+    else
+      match History.run (Command.executeReplay defaultPatchIdMinter) h
+          (.repatchPatches (plan.discards.map fun pid => (trackId, pid, "repatch")) plan.attaches "Repatch")
+          (some pin) (some "repatch") with
+      | .error err => .error (.commitFailed err)
+      | .ok next => .ok (next, plan)
 
 /--
 显式替换/升级 pin（对照 `Editor.replace_pin/4`）：
@@ -726,10 +716,10 @@ def runRepatch (h : SvsHistory) (trackId : TrackId) (plan : RepatchPlan) (pin : 
 - 通过 `Command.repatchPatches` 落一条历史边（undo 一步还原）。
 -/
 def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
-    (trackId : TrackId) (notes : List PinNote)
+    (trackId : TrackId)
     (voicebankDigest phonologyDigest : Option String)
     (notePhonemes : NotePhonemes Ph) (patchId newPatchId : String)
-    (newPayload : PinPayload) (pin : Option NodeId := none) (extras : SvsExtras := {}) :
+    (newPayload : PinPayload) (pin : Option NodeId := none) :
     Except LifecycleError (SvsHistory × String × PayloadSchema) :=
   match Workspace.fetchTrack h.present trackId with
   | .error _ => .error (.unknownTrack trackId)
@@ -737,7 +727,7 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
       match findAlivePatch track.patches patchId with
       | none => .error (.patchNotAlive patchId)
       | some oldPatch =>
-          if !oldPatch.semanticsImplemented extras then
+          if !oldPatch.semanticsImplemented track.extras then
             .error .missingPinSemantics
           else
             match oldPatch.pinChannel? with
@@ -753,10 +743,10 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
                       else
                         .error (.pinSchemaDowngrade oldDesc.payloadSchema newDesc.payloadSchema)
                     else
-                      match expressible notes notePhonemes oldPatch.noteId newPayload with
+                      match expressible (SvsTrack.notes track) notePhonemes oldPatch.noteId newPayload with
                       | .error err => .error err
                       | .ok () =>
-                          match deriveBase trackId notes voicebankDigest phonologyDigest
+                          match deriveBase trackId (SvsTrack.notes track) voicebankDigest phonologyDigest
                               oldPatch.noteId newDesc with
                           | .error err => .error err
                           | .ok freshBase =>
@@ -770,7 +760,7 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
                               match History.run (Command.executeReplay defaultPatchIdMinter) h cmd pin
                                   (some "replace_pin") with
                               | .error (.stalePin expected current) => .error (.stalePin expected current)
-                              | .error _ => .error (.patchNotAlive patchId)
+                              | .error err => .error (.commitFailed err)
                               | .ok nextH => .ok (nextH, newPatchId, newDesc.payloadSchema)
 
 end PinLifecycle

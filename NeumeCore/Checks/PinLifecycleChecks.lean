@@ -3,7 +3,7 @@ import NeumeCore.SVS.PinLifecycleLaws
 /-!
 # NeumeCore.PinLifecycleChecks
 
-D4 Pin 生命周期编排的可执行检查（23 项）：
+D4 Pin 生命周期编排的可执行检查（28 项）：
 - `describePayload` 通道隔离；
 - `phonology_digest` 缺失门禁、`modelOutputV1` 提取拒绝、`mountBase` schema 校验；
 - `expressible` 全 schema 界内/handle/ref 校验；
@@ -77,17 +77,22 @@ private def mkPatch (id noteId : String) (ch : PinChannel) (digest : String)
     (payload : PinPayload) : SvsPatch :=
   EditPatch.mkSvs id "vocal" noteId ch digest payload
 
-private def mkWorkspace (patches : List SvsPatch) : SvsWorkspace :=
+private def mkWorkspace (patches : List SvsPatch) (score : List PinNote) : SvsWorkspace :=
   let base := Workspace.empty "test" () {}
   let ws := match Workspace.addTrack base { id := "vocal", kind := .vocal, metadata := (), extras := {} } with
     | .ok w => w
     | .error _ => base
+  let batches : List (TrackBatch PinNote PinPayload) := score.zipIdx.map fun (note, idx) =>
+    ("vocal", [.insert note.id (if idx = 0 then none else score[idx - 1]?.map PinNote.id)],
+      { elements := [(note.id, .upsert (.content note))]
+        spanSnapshot := [(note.id, .upsert ((note.startTick : Coord), (note.endTick : Coord)))] })
+  let ws := (Workspace.applyBatches ws ws.editVersion batches).toOption.getD ws
   match Workspace.attachPatches defaultPatchIdMinter ws patches with
   | .ok (w, _) => w
   | .error _ => ws
 
-private def mkHistory (patches : List SvsPatch) : SvsHistory :=
-  let ws := mkWorkspace patches
+private def mkHistory (patches : List SvsPatch) (score : List PinNote := notes) : SvsHistory :=
+  let ws := mkWorkspace patches score
   { nodes := [(0, { parent := none, record := none, checkpoint := some ws })]
     cursor := 0
     seq := 0
@@ -259,19 +264,16 @@ def run : IO Unit := do
   let badPitchPatch : SvsPatch :=
     mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, 60)])
   let hBad := mkHistory [badPitchPatch]
-  let planAllDeg := planRepatch testDigest "vocal" notes none none npTwo [(badPitchPatch, "badp2")]
   check "PL20 all-degraded repatch emits zero history edges"
-    (planAllDeg.discards, planAllDeg.attaches,
-      runRepatch hBad "vocal" planAllDeg (some 0) == .ok hBad)
-    ([], [], true)
+    (match runRepatch testDigest hBad "vocal" none none npTwo [("badp", "badp2")] 0 with
+     | .ok (next, plan) => next == hBad && plan.discards.isEmpty && plan.attaches.isEmpty
+     | .error _ => false) true
 
-  let hMix := mkHistory [driftedDurPatch, badPitchPatch]
-  let planMix :=
-    planRepatch testDigest "vocal" brokenGroupNotes none (some "ph/1") npTwo
-      [(driftedDurPatch, "dur2"), (badPitchPatch, "badp2")]
+  let hMix := mkHistory [driftedDurPatch, badPitchPatch] brokenGroupNotes
   let repatchRes := do
-    let h1 ← runRepatch hMix "vocal" planMix (some 0)
-    let h0 ← History.undo (Command.executeReplay defaultPatchIdMinter) h1
+    let (h1, planMix) ← runRepatch testDigest hMix "vocal" none (some "ph/1") npTwo
+      [("dur1", "dur2"), ("badp", "badp2")] 0
+    let h0 ← (History.undo (Command.executeReplay defaultPatchIdMinter) h1).mapError LifecycleError.commitFailed
     pure (h1.seq, planMix.results, h0.present == hMix.present)
   check "PL21 mixed repatch commits single edge, redirects duration, preserves degraded, undoes in 1 step"
     (match repatchRes with | .ok x => some x | .error _ => none)
@@ -285,7 +287,7 @@ def run : IO Unit := do
   let hRep := mkHistory [legacyPitchPatch]
   let v2NewPayload := PinPayload.scorePitchV2 [(0, 64)]
   let repOutcome :=
-    match replacePin testDigest hRep "vocal" notes none none npTwo "lp1" "vp2" v2NewPayload (some 0) with
+    match replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2" v2NewPayload (some 0) with
     | .ok (h1, newId, schema) =>
         match History.undo (Command.executeReplay defaultPatchIdMinter) h1 with
         | .ok h0 => some (h1.seq, newId, schema, h0.present == hRep.present)
@@ -297,16 +299,45 @@ def run : IO Unit := do
 
   let errOf := fun res => match res with | .error e => some e | .ok _ => none
   check "PL23 replacePin rejects v2->legacy downgrade, modelOutputV1 target, and stalePin"
-    [errOf (replacePin testDigest hRep "vocal" notes none none npTwo "lp1" "vp2"
+    [errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
         (.modelOutputV1 .pitch (.pitch [(0, 60)])) (some 0)),
-     errOf (replacePin testDigest hRep "vocal" notes none none npTwo "lp1" "vp2"
+     errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
         v2NewPayload (some 99)),
      errOf (replacePin testDigest (mkHistory [{ legacyPitchPatch with payload := v2NewPayload }])
-        "vocal" notes none none npTwo "lp1" "lp2" (.pitchPointsV1 [(0, 60)]) (some 0))]
+        "vocal" none none npTwo "lp1" "lp2" (.pitchPointsV1 [(0, 60)]) (some 0))]
     [some .outputExtractionRequired,
      some (.stalePin 99 0),
      some (.pinSchemaDowngrade .scorePitchV2 .pitchPointsV1)]
 
-  IO.println "All 23 NeumeCore PinLifecycle checks passed."
+  let foreignPatch := { legacyPitchPatch with trackId := "other" }
+  check "PL24 foreign preview cannot discard or attach on another track"
+    (planRepatch testDigest "vocal" notes none none npTwo [(foreignPatch, "fresh")])
+    ⟨[], [], [⟨"lp1", .degraded (.wrongTrack "vocal" "other")⟩]⟩
+  check "PL25 replacePin requires an actual workspace note"
+    (errOf (replacePin testDigest (mkHistory [legacyPitchPatch] []) "vocal" none none npTwo
+      "lp1" "fresh" v2NewPayload)) (some (.unknownNote "n1"))
+  check "PL26 reused ID is not a dead source"
+    (errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "lp1" v2NewPayload))
+    (some (.commitFailed (.execFailed (.trackInvalid "vocal" (.duplicatePatchId "lp1")))))
+  let replay := Command.executeReplay (V := PinNote) (Meta := Unit) (Extras := SvsExtras)
+    (Payload := PinPayload) defaultPatchIdMinter
+  let .ok added := History.run replay hRep
+      (.addTrack { id := "other", kind := .vocal, metadata := (), extras := {} }) none none
+    | throw (IO.userError "add track fixture")
+  let .ok both := History.run replay added (.attachPatches [foreignPatch]) none none
+    | throw (IO.userError "attach fixture")
+  let request := runRepatch testDigest both "vocal" none none npTwo [("lp1", "fresh")]
+  check "PL27 repatch rejects an earlier cursor"
+    (match request 0 with | .error reason => some reason | _ => none) (some (.stalePin 0 both.cursor))
+  check "PL28 same ID on another track remains untouched"
+    (match request both.cursor with
+     | .error _ => false
+     | .ok (next, _) =>
+       let other := Workspace.fetchTrack next.present "other"
+       let vocal := Workspace.fetchTrack next.present "vocal"
+       other == Workspace.fetchTrack both.present "other" &&
+         vocal.toOption.map (fun track => track.patches.map EditPatch.pid) == some ["fresh"]) true
+
+  IO.println "All 28 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

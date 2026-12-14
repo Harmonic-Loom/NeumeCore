@@ -1,6 +1,6 @@
 # 从编辑器语义到可执行数学：Neume 内核形式化笔记
 
-> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存）的可执行实现与机器检查证明（84 个 `.lean` 文件、488 条公开定理 / 含私有引理 675 条、505 项可执行检查，0 `sorry`，零外部依赖）。
+> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存）的可执行实现与机器检查证明（84 个 `.lean` 文件、488 条公开定理 / 含私有引理 675 条、516 项可执行检查，0 `sorry`，零外部依赖）。
 
 ## 摘要
 
@@ -50,7 +50,7 @@ Warp 足够小，却包含编辑器内核的典型困难：部分性、复合、
 
 另一处测试也反过来校正了书写测试的人：一组两段 Warp 的复合定义域是 `[1,2]`，像为 `[10,14]`，最初把内点 `3/2` 的像 `12` 误写成区间起点像，运行后即刻暴露。
 
-这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **505 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 42 + History 44 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 20 + PinLifecycle 23 + Output 20 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照；未来需要跨语言自动差分时，可直接从同一套 Lean 入口导出 JSON conformance vectors。
+这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **516 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 48 + History 44 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 20 + PinLifecycle 28 + Output 20 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照；未来需要跨语言自动差分时，可直接从同一套 Lean 入口导出 JSON conformance vectors。
 
 ## 6. Warp 代数律、求值与区间完备刻画
 
@@ -103,7 +103,7 @@ Transport 规定如何折叠 Warp，却不规定音符编辑和曲速变更如�
 - **稀疏截断的基线保持**：将 `Track.truncate` 对 `spansByVersion` 和 `versionClock` 的裁剪统一抽象为 `truncateVersioned`，无条件证明了 `latestAt_truncateVersioned_ge`（对任意版本表与 `cut ≤ v`，截断前后查询恒等）与 `latestEntry_truncateVersioned`（`latestSpans` 恒等），从而同时保住存活日志的 `spansAt`/`editVersionAt` 与三表对齐校验。
 - **写时 Transport 与 Tempo Echo 的守恒与隔离**：证明了写时 `transportPatches` 与回声 `applyEcho`/`killFrameAnchors` 的 patch 数量严格守恒（绝不静默蒸发）；并形式化钉死了 Tempo Echo 的三条禁令——未触及 `"global:tempo"` 为空操作、**同批已触及轨绝对跳过 echo**（避免在 `frameOverTick` 之后二次迁移）、`:frame` 域音频轨与非 `:frame` 锚原样不动。
 - **Patch 身份与 tempo 历史**：Workspace 以单调 `nextPatchSeq` 铸造 ID，Track 以 `seenPatchIds` 永久禁止复用；`patchesAdd` 与 `addTrack` 也执行归属、ID 和锚点检查，删轨后的同名重建由 `seenTrackIds` 拒绝。tempo 按 `editVersion` 保存完整快照，避免历史 span 错配当前元素值。
-- **11 种命令的重放幂等桥梁**：将写时 ID 生成参数化为纯函数 `PatchIdMinter`（缺 ID 时铸造，resolved ID 原样透传），对全部 11 种命令证明了 `Command.execute_idempotent`：无论 live 执行时是否校验外部乐观锁或铸造新 patch ID，重放其返回的 `resolved` 命令必精确回到同一 `(ws', resolved)`。
+- **11 种命令的重放一致性桥梁**：将写时 ID 生成参数化为纯函数 `PatchIdMinter`（缺 ID 时铸造，resolved ID 原样透传），对全部 11 种命令证明了 `Command.execute_idempotent`：无论 live 执行时是否校验外部乐观锁或铸造新 patch ID，重放其返回的 `resolved` 命令必精确回到同一 `(ws', resolved)`。
 
 这条定理直接满足 C1 的 `History.ReplayConsistent` 契约——不需要为 `Workspace` 重写任何一条历史树证明，[WorkspaceLaws.lean](<../NeumeCore/Editing/WorkspaceLaws.lean>) 末尾直接实例化出 `WorkspaceHistory.run_valid`、`undo_redo_roundtrip` 与 `restore_toSnapshot`，实现从底层有理数 `Coord` 到顶层多轨分支 `History` 的全链路机器证明闭环。
 

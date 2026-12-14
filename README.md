@@ -12,6 +12,8 @@
 | **AI 编码助手**，要移植或扩展 | [AGENTS.md](AGENTS.md)（阅读拓扑 / 硬不变量 / 移植工作流） |
 | 想知道分层依赖与"改哪里" | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
 | 查术语（patch / pin / melisma / repatch…） | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
+| 想知道哪些规则值得保留、曲线究竟跟什么走 | [语义资产盘点与形状锚定](docs/SEMANTIC_AUDIT.md)（评审） |
+| 了解创作历史与 Pin 提交接口变更 | [ADR-001：保存创作操作](docs/ADR-001-EDITING.md) |
 | 想知道它从哪来、模块怎么对应 | [docs/PROVENANCE.md](docs/PROVENANCE.md) |
 | 想读技术长文 | [docs/ARTICLE.md](docs/ARTICLE.md) |
 | 想了解公共协议与不同领域实现 | [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md) |
@@ -20,7 +22,7 @@
 
 1. **Tamale 时间与身份内核**：`Coord / Warp / Op / Space / Anchor / Transport` 及其一般代数、求值、区间覆盖与永久墓碑/日志良构定理；
 2. **Coconut WarpProvider**：非 ripple `:tick` / 原生 `:frame` 构造器，以及跨坐标系 `tempoWarp` / `tempoShift` / `frameOverTick`（`W_frame = T_new ∘ W_tick ∘ T_old⁻¹`）与原像覆盖界证明；
-3. **Coconut 编辑聚合与分支历史**：泛型分支 `History`（Vim `g-`/`g+` 游标、分叉与周期 checkpoint、年龄窗口 `squash`、`restore`）与 `Track / Workspace / Command`（双命名空间、写时 transport、Tempo Echo、11 种命令重放幂等并端到端接入 `History`）；
+3. **Coconut 编辑聚合与分支历史**：泛型分支 `History`（Vim `g-`/`g+` 游标、分叉与周期 checkpoint、年龄窗口 `squash`、`restore`）与 `Track / Workspace / Command`（双命名空间、写时 transport、Tempo Echo、11 种命令重放一致性并端到端接入 `History`）；
 4. **Coconut 渲染检查与端口折叠（Resolve）**：引擎无关的两阶段检查 `runCheck`（Transport → 静态 `projection`/`baseDigest` 零容忍比对或 `:probe` 阶段豁免）、无短路全量错误聚合、单条一票否决、端口折叠（`Nodup` + 后写覆盖前写）以及写时/检查时传输幂等性；
 5. **Neume D1 Melisma 音节分组代数**：显式续音旗标的单趟纯派生，以及守恒、组头存在、连续编号、删头晋升、出缝断组和拆分并组定理；
 6. **Neume D2 分窗与可重放缓存**：`RestSplit3Beats` 的守恒、包络、阈值、死区和固定切分局部性；Pure-FP 抽象重放与健全缓存同新鲜渲染的等价；
@@ -61,10 +63,10 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **505 项检查**（原有 487 项 + 通用产物门禁、多阶段链与单遍拓扑求值 12 项 + 通用内容寻址缓存 6 项）：
+可执行程序运行 **516 项检查**（含 5 项 Pin 提交边界回归）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
-- **42 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
+- **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
 - **44 项** 泛型分支 History（含多 frontier `squash`、8 类畸形 `restore` 拦截与 100 步压力回路）检查（`HistoryChecks.lean`）；
 - **52 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
 - **22 项** Coconut Render Resolve 两阶段检查、无短路聚合、`:probe` 豁免、fanout/覆盖折叠与传输幂等检查（`ResolveChecks.lean`）；
@@ -72,7 +74,7 @@ lake exe neume_core
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
-- **23 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
+- **28 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
 - **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
@@ -147,7 +149,7 @@ lake exe neume_core
   - 写时 transport 与 Tempo Echo 的 Patch 守恒律（`Track.transportPatches_conservation`、`Workspace.applyEcho_conservation`、`killFrameAnchors_conservation`）。
   - Tempo Echo 隔离与不双移定理（`echoTempoTransport_noop_without_tempo`、`echoAnchor_preserves_non_frame`、`echoTrack_tempoShift_valid`、`echoTempoTransport_skips_touched`、`echoTempoTransport_skips_frame_domain`）。
   - `Workspace.Valid` 命名空间硬隔离与全部写入口的 `editVersion` 演进律（`empty_valid`、`addTrack_valid`、`removeTrack_valid`、`renameTrack_valid`、`putTrackMetadata_valid`、`putTrackExtras_valid`、`setTimeSigs_valid`、`truncateTrack_valid`、`attachPatches_valid`、`discardPatches_valid`、`takeDeadPatches_valid`、`applyBatches_valid`）。
-  - 全部 11 种命令的重放幂等定理（`Command.execute_idempotent` / `Command.executeReplay_replayConsistent` / `Command.execute_preserves_valid`），直接实例化 C1 泛型 `History`（`WorkspaceHistory.run_valid`、`undo_redo_roundtrip`、`restore_toSnapshot`）。
+  - 全部 11 种命令的重放一致性定理（`Command.execute_idempotent` / `Command.executeReplay_replayConsistent` / `Command.execute_preserves_valid`），直接实例化 C1 泛型 `History`（`WorkspaceHistory.run_valid`、`undo_redo_roundtrip`、`restore_toSnapshot`）。
 
 ### 4. Coconut 引擎无关渲染检查与端口折叠（Resolve）
 
@@ -208,6 +210,8 @@ lake exe neume_core
 - [Main.lean](<Main.lean>)、[TemporalChecks.lean](<NeumeCore/Checks/TemporalChecks.lean>)、[WarpProviderChecks.lean](<NeumeCore/Checks/WarpProviderChecks.lean>)、[HistoryChecks.lean](<NeumeCore/Checks/HistoryChecks.lean>)、[WorkspaceChecks.lean](<NeumeCore/Checks/WorkspaceChecks.lean>)、[ResolveChecks.lean](<NeumeCore/Checks/ResolveChecks.lean>)、[SyllableChecks.lean](<NeumeCore/Checks/SyllableChecks.lean>)、[WindowingChecks.lean](<NeumeCore/Checks/WindowingChecks.lean>)、[PhonologyRefChecks.lean](<NeumeCore/Checks/PhonologyRefChecks.lean>)、[PinChecks.lean](<NeumeCore/Checks/PinChecks.lean>)、[PinLifecycleChecks.lean](<NeumeCore/Checks/PinLifecycleChecks.lean>)、[OutputChecks.lean](<NeumeCore/Checks/OutputChecks.lean>)、[RuntimeSpecChecks.lean](<NeumeCore/Checks/RuntimeSpecChecks.lean>)、[GesturesChecks.lean](<NeumeCore/Checks/GesturesChecks.lean>)。
 
 ## 不可省略的语义
+
+SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校验预期游标，禁止直接提交外部计划；提交错误保留底层原因。详见 [ADR-001](docs/ADR-001-EDITING.md)。
 
 1. `compose outer inner` 是 **inner 先执行**。
 2. 复合只保留严格非零长度的定义域交集，孤立相切点会消失，因此它不是普通 `Option` 函数复合。
