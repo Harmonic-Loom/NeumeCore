@@ -676,44 +676,15 @@ theorem replacePin_single_edge_and_undo_restores {Ph : Type}
     ∃ hPrev, History.undo (Command.executeReplay defaultPatchIdMinter) h' = .ok hPrev ∧
       hPrev.present = h.present := by
   unfold replacePin at hrep
-  split at hrep <;> try cases hrep
-  next track hft =>
-    split at hrep <;> try cases hrep
-    next oldPatch hfound =>
-      by_cases hsem : oldPatch.semanticsImplemented track.extras = true
-      · simp only [hsem, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrep
-        cases hch : oldPatch.pinChannel? with
-        | none => simp [hch] at hrep
-        | some ch =>
-            rw [hch] at hrep
-            cases hdo : describePayload ch oldPatch.payload with
-            | error e => simp [hdo] at hrep
-            | ok oldDesc =>
-                cases hdn : describePayload ch newPayload with
-                | error e => simp [hdo, hdn] at hrep
-                | ok newDesc =>
-                    simp only [hdo, hdn] at hrep
-                    by_cases hcan : canReplace oldDesc.payloadSchema newDesc.payloadSchema = true
-                    · simp only [hcan] at hrep
-                      cases hexp : expressible (SvsTrack.notes track) np oldPatch.noteId newPayload with
-                      | error e => simp [hexp] at hrep
-                      | ok _ =>
-                          cases hbase : deriveBase trackId (SvsTrack.notes track) vb ph oldPatch.noteId newDesc with
-                          | error e => simp [hexp, hbase] at hrep
-                          | ok freshBase =>
-                              simp only [hexp, hbase] at hrep
-                              cases hrun : History.run (Command.executeReplay defaultPatchIdMinter) h
-                                  _ pin (some "replace_pin") with
-                              | error he => rw [hrun] at hrep; cases he <;> simp at hrep
-                              | ok nextH =>
-                                  rw [hrun] at hrep
-                                  cases hrep
-                                  exact svsHistoryRun_single_edge hv hmax htip _ pin (some "replace_pin") hrun
-                    · by_cases hout : newDesc.payloadSchema = .modelOutputV1
-                      · simp only [hout] at hcan hrep
-                        simp [hcan] at hrep
-                      · simp [hcan, beq_false_of_ne hout] at hrep
-      · simp [hsem] at hrep
+  repeat first | contradiction | split at hrep
+  dsimp only at hrep
+  cases committed : History.run (Command.executeReplay defaultPatchIdMinter) h
+      _ pin (some "replace_pin") with
+  | error reason => rw [committed] at hrep; cases reason <;> simp at hrep
+  | ok next =>
+      rw [committed] at hrep
+      cases hrep
+      exact svsHistoryRun_single_edge hv hmax htip _ pin (some "replace_pin") committed
 
 theorem replacePin_stalePin_rejected {Ph : Type}
     (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)
