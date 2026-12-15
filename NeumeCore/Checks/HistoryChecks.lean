@@ -1,6 +1,7 @@
 import NeumeCore.Checks.Support
 import NeumeCore.Editing.History
 import NeumeCore.Editing.HistoryLaws
+import NeumeCore.Editing.OperationArchive
 
 /-!
 # NeumeCore.HistoryChecks
@@ -71,6 +72,27 @@ private def checkReplayBound (label : String) (h : History ToyState ToyCmd) : IO
         throw (IO.Error.userError s!"{label}: node {k} replayStepsAt returned none")
 
 def run : IO Unit := do
+  let add := fun (state delta : Nat) => Except.ok (ε := String) (state + delta, delta)
+  let initial := History.new (C := Nat) 10 8 2
+  let archive : Editing.OperationArchive Nat Nat := {}
+  let .ok firstEdit := History.run add initial 2 none (some "increase")
+    | throw (IO.userError "archive first edit")
+  let firstArchive := archive.record initial firstEdit 2 (some "increase")
+  let .ok secondEdit := History.run add firstEdit 3 none (some "increase")
+    | throw (IO.userError "archive second edit")
+  let secondArchive := firstArchive.record firstEdit secondEdit 3 (some "increase")
+  let .ok thirdEdit := History.run add secondEdit 4 | throw (IO.userError "archive third edit")
+  let fullArchive := secondArchive.record secondEdit thirdEdit 4 none
+  unless thirdEdit.rootSeq > initial.cursor &&
+      (fullArchive.revisit add thirdEdit initial.cursor).toOption == some 10 &&
+      (fullArchive.revisit add thirdEdit firstEdit.cursor).toOption == some 12 && thirdEdit.present == 19 do
+    throw (IO.userError "archive lost original state after squash")
+  IO.println "✓ History archive revisits pruned states independently of SVS"
+  unless fullArchive.named "increase" == [secondEdit.cursor, firstEdit.cursor] &&
+      fullArchive.descendsFrom thirdEdit initial.cursor thirdEdit.cursor &&
+      !fullArchive.descendsFrom thirdEdit thirdEdit.cursor initial.cursor do
+    throw (IO.userError "archive label or ancestry mismatch")
+  IO.println "✓ History archive preserves repeated labels and ancestry"
   -- H01: 构造参数门禁
   check "H01a newChecked rejects interval=0"
     (History.newChecked (C := ToyCmd) (E := ToyErr) ([] : ToyState) 0 5)

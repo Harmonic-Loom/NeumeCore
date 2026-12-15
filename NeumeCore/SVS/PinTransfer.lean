@@ -1,4 +1,6 @@
 import NeumeCore.SVS.PinLifecycle
+import NeumeCore.Editing.Annotation
+import NeumeCore.Editing.OperationArchive
 import NeumeCore.Generic.DependencyGraph
 
 set_option autoImplicit false
@@ -65,7 +67,8 @@ structure Session where
   history : SvsHistory
   tags : List Tag := []
   origins : List Origin := []
-  parents : List (NodeId × NodeId) := []
+  archive : Editing.OperationArchive SvsWorkspace SvsCommand := {}
+  annotations : List (NodeId × Editing.Annotation NodeId) := []
   deriving Repr, DecidableEq
 
 inductive Error where
@@ -91,10 +94,30 @@ inductive Error where
 def replay : SvsWorkspace → SvsCommand → Except WorkspaceError (SvsWorkspace × SvsCommand) :=
   Command.executeReplay defaultPatchIdMinter
 
+def revisit (session : Session) (node : NodeId) : Except Error SvsWorkspace :=
+  (session.archive.revisit replay session.history node).mapError Error.history
+
+def referenceCandidates (session : Session) (recentFirst : List NodeId) : List NodeId :=
+  Editing.referenceCandidates recentFirst fun node => (revisit session node).toOption.isSome
+
+def annotationStatus (session : Session) (annotation : Editing.Annotation NodeId) : Editing.SourceStatus NodeId :=
+  annotation.status fun node => (revisit session node).toOption.isSome
+
+def annotationsAt (session : Session) (subject : NodeId) : List (Editing.Annotation NodeId) :=
+  session.annotations.filterMap fun (node, annotation) => if node == subject then some annotation else none
+
+def annotate (session : Session) (subject : NodeId) (annotation : Editing.Annotation NodeId) :
+    Except Error Session := do
+  let _ ← revisit session subject
+  return { session with annotations := (subject, annotation) :: session.annotations }
+
+def operationsNamed (session : Session) (label : String) : List NodeId :=
+  session.archive.named label
+
 def remember (session : Session) (source : Address) (name annotation : String) :
     Except Error Session := do
   if session.tags.any (·.name == name) then throw (.duplicateTag name)
-  let snapshot ← (History.stateAt replay session.history source.node).mapError Error.history
+  let snapshot ← revisit session source.node
   let track ← (Workspace.fetchTrack snapshot source.track).mapError Error.workspace
   if (findAlivePatch track.patches source.patch).isNone then throw (.pin (.patchNotAlive source.patch))
   return { session with tags := ⟨name, annotation, source, snapshot⟩ :: session.tags }
@@ -110,27 +133,21 @@ def trace (session : Session) (target : Address) : Option Origin :=
 def uses (session : Session) (source : Address) : List Origin :=
   session.origins.filter fun edge => edge.source == source || edge.previous == some source
 
-private def advance (session : Session) (next : SvsHistory) : Session :=
-  { session with history := next, parents := (next.cursor, session.history.cursor) :: session.parents }
+private def advance (session : Session) (next : SvsHistory) (command : SvsCommand)
+    (label : Option String) : Session :=
+  { session with history := next, archive := session.archive.record session.history next command label }
 
 def edit (session : Session) (command : SvsCommand) (pin : Option NodeId := none)
     (label : Option String := none) : Except Error Session := do
   let next ← (History.run replay session.history command pin label).mapError Error.history
-  return advance session next
-
-private def descendsFrom (session : Session) (ancestor node : NodeId) : Bool :=
-  if node == ancestor then true else
-  match session.parents.lookup node <|> ((History.lookupNode session.history.nodes node).bind (·.parent)) with
-  | none => false
-  | some parent => if _earlier : parent < node then descendsFrom session ancestor parent else false
-termination_by node
+  return advance session next command label
 
 def lineage (session : Session) (observed : Address) : List Origin :=
   let rec follow (address : Address) : List Origin → List Origin
     | [] => []
     | edge :: rest =>
       if edge.target.track == address.track && edge.target.patch == address.patch &&
-          descendsFrom session edge.target.node address.node then
+          session.archive.descendsFrom session.history edge.target.node address.node then
         edge :: follow edge.source rest
       else follow address rest
   follow observed session.origins
@@ -151,6 +168,68 @@ def Generation.inputs (run : Generation) (node : Fin run.graph.size) : List Fact
 
 def Generation.impact (run : Generation) (node : Fin run.graph.size) : List Fact :=
   (Generic.downstream run.graph node).map run.fact
+
+structure FactReader where
+  input : SvsWorkspace → TrackId → ElemId → Option String := fun _ _ _ => none
+  seed : NodeId → String → Option Nat := fun _ _ => none
+
+abbrev FactOrigin := Editing.OperationArchive.Origin
+
+def factOrigin (session : Session) (reader : FactReader) (fact : Fact) : FactOrigin :=
+  let cursor := session.history.cursor
+  let resolve := fun (probe : NodeId → SvsWorkspace → Option Bool) =>
+    session.archive.origin replay session.history probe cursor
+  match fact with
+  | .input track note digest => resolve fun _ workspace =>
+      (reader.input workspace track note).map (· == digest)
+  | .seed stage value => resolve fun node _ => (reader.seed node stage).map (· == value)
+  | .output .. => .derived
+  | .intervention address =>
+    if !session.archive.descendsFrom session.history address.node cursor then .mismatch else
+    let lookup := fun (workspace : SvsWorkspace) =>
+      (Workspace.fetchTrack workspace address.track).toOption.bind fun track =>
+        findAlivePatch track.patches address.patch
+    match revisit session address.node with
+    | .error _ => .unavailable
+    | .ok observed => match lookup observed with
+      | none => .mismatch
+      | some patch => resolve fun _ workspace => some (lookup workspace == some patch)
+
+def Generation.inputOrigins (run : Generation) (node : Fin run.graph.size)
+    (session : Session) (reader : FactReader := {}) : List (Fact × FactOrigin) :=
+  (run.inputs node).map fun fact => (fact, factOrigin session reader fact)
+
+structure Fragment where
+  track : TrackId
+  notes : List ElemId
+  channels : Option (List PinChannel) := none
+  deriving Repr, DecidableEq
+
+def Fragment.selects (fragment : Fragment) : Fact → Bool
+  | .output track note channel => track == fragment.track && fragment.notes.contains note &&
+      (fragment.channels.all fun channels => channels.contains channel)
+  | _ => false
+
+namespace Generation
+
+def fragmentOutputs (run : Generation) (fragment : Fragment) : List (Fin run.graph.size) :=
+  (List.finRange run.graph.size).filter fun node => fragment.selects (run.fact node)
+
+def fragmentInputs (run : Generation) (fragment : Fragment) (session : Session)
+    (reader : FactReader := {}) : List (Fin run.graph.size × Fact × FactOrigin) :=
+  let outputs := run.fragmentOutputs fragment
+  let closure := outputs.flatMap (Generic.upstream run.graph)
+  ((List.finRange run.graph.size).filter closure.contains).map fun node =>
+    (node, run.fact node, factOrigin session reader (run.fact node))
+
+def operationImpact (run : Generation) (session : Session) (operation : NodeId)
+    (reader : FactReader := {}) : List (Fin run.graph.size) :=
+  let nodes := List.finRange run.graph.size
+  let sources := nodes.filter fun node => factOrigin session reader (run.fact node) == .changedAt operation
+  let closure := sources.flatMap (Generic.downstream run.graph)
+  nodes.filter closure.contains
+
+end Generation
 
 def validate (note : PinNote) (points : Points) : Except Error Unit := do
   let offsets := points.map Prod.fst
@@ -303,6 +382,6 @@ def transplant (digest : PinBase → String) (session : Session) (request : Requ
   let next ← (History.run replay session.history plan.command (some request.cursor)
     (some "pin_transfer")).mapError Error.history
   let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩
-  return { advance session next with origins := edge :: session.origins }
+  return { advance session next plan.command (some "pin_transfer") with origins := edge :: session.origins }
 
 end NeumeCore.PinTransfer

@@ -52,4 +52,15 @@ theorem merge_membership {Value : Type} {source target result : List Value}
   subst result
   simp [List.mem_mergeSort]
 
+theorem annotate_preserves_edit {session updated : Session} {subject : NodeId}
+    {annotation : Editing.Annotation NodeId} (saved : annotate session subject annotation = .ok updated) :
+    updated.history = session.history ∧ updated.archive = session.archive ∧
+    updated.origins = session.origins ∧ updated.tags = session.tags := by
+  cases observed : revisit session subject with
+  | error reason => simp [annotate, observed, bind, Except.bind] at saved
+  | ok snapshot =>
+    simp [annotate, observed, bind, Except.bind, pure, Except.pure] at saved
+    subst updated
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
 end NeumeCore.PinTransfer

@@ -140,7 +140,7 @@ def run : IO Unit := do
   let observed := { target with node := renamed.history.cursor }
   let second ← requireOk (remember renamed observed "second" "after rename")
   check "PT23 observation is not creation" (trace second observed == none && lineage second observed == [edge])
-  let revised ← requireOk (edit second (.renameTrack "lead" (some "revision")))
+  let revised ← requireOk (edit second (.renameTrack "lead" (some "revision")) none (some "rename"))
   let later ← requireOk (edit revised (.renameTrack "lead" (some "final")))
   let chained ← requireOk (transplant digest later
     { request with tag := "second", cursor := later.history.cursor, note := "a", fresh := "copy" })
@@ -153,6 +153,40 @@ def run : IO Unit := do
     (undone.present == later.history.present && lineage { chained with history := undone } copy == [copied, edge])
   let sibling ← requireOk (edit { result with history := restored } (.attachPatches [expected]))
   let twin := { target with node := sibling.history.cursor }
+  let oldTake ← requireOk (revisit chained target.node)
+  check "PT38 archived transfer survives squash" (chained.history.rootSeq > target.node && oldTake == result.history.present)
+  let oldName ← requireOk (revisit chained revised.history.cursor)
+  check "PT39 ordinary edits have searchable labels" (operationsNamed chained "rename" == [revised.history.cursor] && oldName == revised.history.present)
+  let late ← requireOk (remember chained target "retrospective" "after squash")
+  let lateTag ← requireOk (locate late "retrospective")
+  check "PT40 retrospective tagging does not move the cursor" (lateTag.snapshot == oldTake && late.history == chained.history)
+  let originalTake ← requireOk (revisit sibling target.node)
+  let missing := chained.history.seq + 1
+  let candidates := referenceCandidates chained [target.node, missing, revised.history.cursor, target.node]
+  check "PT43 browsing suggests distinct revisitable nodes without attribution"
+    (candidates == [target.node, revised.history.cursor] && (annotationsAt chained copy.node).isEmpty)
+  let vague : Editing.Annotation NodeId := { text := "源自某次实验，但我忘了是哪版" }
+  let noted ← requireOk (annotate chained copy.node vague)
+  check "PT44 a free note is valid without a source"
+    (annotationsAt noted copy.node == [vague] && annotationStatus noted vague == .unspecified)
+  let linked := { vague with source := some target.node }
+  let cited ← requireOk (annotate noted copy.node linked)
+  check "PT45 explicit citation can reference a squashed take without rewriting the note"
+    (annotationsAt cited copy.node == [linked, vague] && annotationStatus cited linked == .available target.node)
+  let dangling := { vague with source := some missing }
+  let unresolved ← requireOk (annotate cited copy.node dangling)
+  check "PT46 unavailable citation keeps both the text and requested address"
+    (annotationStatus unresolved dangling == .unavailable missing &&
+      annotationsAt unresolved copy.node == [dangling, linked, vague])
+  check "PT47 attribution is neither a command nor a transfer edge"
+    (unresolved.history == chained.history && unresolved.archive == chained.archive &&
+      lineage unresolved copy == lineage chained copy && (annotationsAt unresolved target.node).isEmpty)
+  check "PT48 unknown annotation subject is rejected" (failed (annotate chained missing vague) (.history (.unknownNode missing)))
+  let alternateTake ← requireOk (revisit sibling twin.node)
+  check "PT41 sibling replay follows the actual parent" (originalTake == result.history.present && alternateTake == sibling.history.present)
+  check "PT42 unknown operations cannot fall back to present" (match revisit chained (chained.history.seq + 1) with
+    | .error (.history (.unknownNode _)) => true
+    | _ => false)
   check "PT26 identical sibling patch is not a descendant" (lineage sibling twin == [] && lineage sibling target == [edge])
   let overwrite ← requireOk (transplant digest renamed
     { request with cursor := observed.node, fresh := "replacement", mode := .replace })
@@ -182,7 +216,52 @@ def run : IO Unit := do
     ((generation 1).impact 1 == [.seed "curve" 1, raw, output] &&
       (generation 1).impact 2 == [.intervention copy, output])
   let baseline := regenerate (generation 0) reference 4
+  let reader : FactReader := {
+    input := fun workspace trackId _ =>
+      (Workspace.fetchTrack workspace trackId).toOption.map fun item => item.name.getD ""
+    seed := fun node stage => if stage != "curve" then none else
+      some (if node < revised.history.cursor then 0 else 1) }
+  let currentName := Fact.input "lead" "a" "final"
+  check "PT49 latest effective change wins over overwritten names and unrelated edits"
+    (factOrigin chained reader currentName == .changedAt later.history.cursor &&
+      factOrigin chained reader (.input "lead" "a" "revision") == .mismatch)
+  check "PT50 old cursor resolves its own effective value"
+    (factOrigin revised reader (.input "lead" "a" "revision") == .changedAt revised.history.cursor &&
+      factOrigin revised reader currentName == .mismatch)
+  check "PT51 same patch on a sibling branch is not the source"
+    (factOrigin sibling reader (.intervention target) == .mismatch &&
+      factOrigin sibling reader (.intervention twin) == .changedAt twin.node)
+  check "PT52 later observation traces to introduction, not annotation or rename"
+    (factOrigin unresolved reader (.intervention observed) == .changedAt target.node)
+  check "PT53 seed requires evidence and distinguishes initial state"
+    (factOrigin chained {} (.seed "curve" 1) == .unavailable &&
+      factOrigin result reader (.seed "curve" 0) == .baseline branch.cursor &&
+      factOrigin chained reader (.seed "curve" 1) == .changedAt revised.history.cursor)
+  check "PT54 generation reports every upstream fact, not the transfer lineage"
+    ((generation 1).inputOrigins 4 chained reader ==
+      [(input, .mismatch), (.seed "curve" 1, .changedAt revised.history.cursor),
+       (.intervention copy, .changedAt copy.node), (raw, .derived), (output, .derived)])
+  let gap := { reader with seed := fun node stage =>
+    if node == revised.history.cursor then none else reader.seed node stage }
+  check "PT55 missing evidence cannot be skipped to infer a change"
+    (factOrigin chained gap (.seed "curve" 1) == .unavailable)
   let changed := regenerate (generation 1) reference 4
+  let fragment : Fragment := { track := "lead", notes := ["a"] }
+  let runGraph := generation 1
+  let report := runGraph.fragmentInputs fragment chained reader
+  check "PT56 shared inputs appear once by node, in graph order"
+    (report.map (fun row => row.1.val) == [0, 1, 2, 3, 4] && report.map Prod.snd == runGraph.inputOrigins 4 chained reader)
+  check "PT57 channel selection cuts downstream intervention"
+    (((runGraph.fragmentInputs { fragment with channels := some [.pitchOffset] } chained reader).map
+      (fun row => row.1.val)) == [0, 1, 3])
+  check "PT58 archived seed change reaches both stages, not the sibling note"
+    ((runGraph.operationImpact chained revised.history.cursor reader).map Fin.val == [1, 3, 4])
+  check "PT59 transfer source and annotation are not generation dependencies"
+    ((runGraph.operationImpact unresolved copy.node reader).map Fin.val == [2, 4] &&
+      (runGraph.operationImpact unresolved target.node reader).isEmpty)
+  check "PT60 empty selection and absent seed evidence do not invent impact"
+    ((runGraph.fragmentInputs { fragment with notes := [] } chained reader).isEmpty &&
+      (runGraph.operationImpact chained revised.history.cursor).isEmpty)
   check "PT30 regeneration with zero shift matches archived points exactly"
     (← requireOk (matchesFeature .exact reference baseline))
   check "PT31 seed drift fails exact but meets inclusive feature tolerance"
