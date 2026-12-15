@@ -30,6 +30,7 @@ import NeumeCore.SVS.PinLaws
 import NeumeCore.SVS.Workspace
 import NeumeCore.SVS.PinLifecycle
 import NeumeCore.SVS.PinLifecycleLaws
+import NeumeCore.SVS.PitchTransferLaws
 import NeumeCore.SVS.Output
 import NeumeCore.SVS.OutputLaws
 import NeumeCore.SVS.Windowing

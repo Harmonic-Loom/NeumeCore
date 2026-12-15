@@ -33,6 +33,10 @@ theorem affected_iff (g : DependencyGraph) (changed : Fin g.size → Bool)
     (node : Fin g.size) : affected g changed node = true ↔ Affected g changed node :=
   ⟨affected_sound g changed node, affected_complete g changed node⟩
 
+theorem upstream_iff_downstream (graph : DependencyGraph) (source target : Fin graph.size) :
+    source ∈ upstream graph target ↔ target ∈ downstream graph source := by
+  simp [upstream, downstream]
+
 theorem affected_monotone (g : DependencyGraph) (before after : Fin g.size → Bool)
     (h : ∀ n, before n = true → after n = true) (node : Fin g.size)
     (hn : affected g before node = true) : affected g after node = true := by

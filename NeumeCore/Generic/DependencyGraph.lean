@@ -29,6 +29,12 @@ def affected (g : DependencyGraph) (changed : Fin g.size → Bool)
 termination_by node.val
 decreasing_by exact g.earlier node parent.val parent.property
 
+def upstream (graph : DependencyGraph) (target : Fin graph.size) : List (Fin graph.size) :=
+  (List.finRange graph.size).filter fun source => affected graph (· == source) target
+
+def downstream (graph : DependencyGraph) (source : Fin graph.size) : List (Fin graph.size) :=
+  (List.finRange graph.size).filter (affected graph (· == source))
+
 /-- 纯计算参考语义。每个节点只读取自己的外部输入和声明的父节点结果。
 实际运行时可用拓扑遍历和缓存优化；这里不声称此递归实现具有线性复杂度。 -/
 def evaluate {Input Value : Type} (g : DependencyGraph)

@@ -1,0 +1,99 @@
+import NeumeCore.SVS.PitchTransferLaws
+import NeumeCore.Generic.DependencyGraphLaws
+
+set_option autoImplicit false
+
+namespace NeumeCore.PitchTransferChecks
+
+open PitchTransfer PinLifecycle
+
+private def check (name : String) (passed : Bool) : IO Unit := do
+  unless passed do throw (IO.userError name)
+  IO.println s!"✓ {name}"
+
+private def requireOk {Failure Value : Type} [Repr Failure] : Except Failure Value → IO Value
+  | .ok value => pure value
+  | .error reason => throw (IO.userError (reprStr reason))
+
+private def failed {Value : Type} (result : Except Error Value) (expected : Error) : Bool :=
+  match result with
+  | .error reason => reason == expected
+  | .ok _ => false
+
+private def digest : PinBase → String
+  | .scoreRegionV1 base => s!"{base.trackId}/{base.noteId}"
+  | _ => "unsupported"
+
+private def insert (name : String) (start stop : Nat) (after : Option ElemId) : TrackBatch PinNote PinPayload :=
+  let note : PinNote := ⟨name, start, stop, 60, none, none, false⟩
+  ("lead", [.insert name after],
+    { elements := [(name, .upsert (.content note))]
+      spanSnapshot := [(name, .upsert ((start : Coord), (stop : Coord)))] })
+
+private abbrev graph : Generic.DependencyGraph where
+  size := 4
+  parents node := if node.val = 2 then [0, 1] else []
+  earlier node parent member := by
+    split at member
+    · simp at member
+      rcases member with equal | equal <;> subst parent <;> simp_all
+    · simp at member
+
+def run : IO Unit := do
+  let base : SvsWorkspace := Workspace.empty "project" () {}
+  let added ← requireOk (Workspace.addTrack base { id := "lead", kind := .vocal, metadata := (), extras := {} })
+  let score ← requireOk (Workspace.applyBatches added added.editVersion
+    [insert "a" 0 480 none, insert "b" 480 960 (some "a"), insert "short" 960 970 (some "b")])
+  let track ← requireOk (Workspace.fetchTrack score "lead")
+  let pitch := fun id note points => EditPatch.mkSvs id "lead" note .pitch s!"lead/{note}"
+    (.scorePitchV2 points) track.space.version
+  let source := pitch "src" "a" [(0, 60), (10, 62)]
+  let prior := pitch "dst" "b" [(5, 63), (10, 63)]
+  let first ← requireOk (History.run replay (History.new score 10 2) (.attachPatches [source]))
+  let address := Address.mk first.cursor "lead" "src"
+  let saved ← requireOk (remember ⟨first, [], []⟩ address "take" "opening")
+  let tag ← requireOk (locate saved "take")
+  check "PT01 annotation does not edit the workspace" (saved.history == first && tag.annotation == "opening")
+  check "PT02 duplicate name cannot silently retarget" (failed (remember saved address "take" "") (.duplicateTag "take"))
+  let root ← requireOk (History.undo replay first)
+  let branch ← requireOk (History.run replay root (.attachPatches [prior]))
+  let current := { saved with history := branch }
+  let request : Request := ⟨"take", branch.cursor, "lead", "b", "new", .merge 0⟩
+  check "PT03 strict overlap conflict" (failed (transplant digest current request) (.conflict 10))
+  check "PT04 negative tolerance rejected" (failed (transplant digest current { request with mode := .merge (-1) }) .invalidTolerance)
+  let result ← requireOk (transplant digest current { request with mode := .merge 1 })
+  let updated ← requireOk (Workspace.fetchTrack result.history.present "lead")
+  let expected := pitch "new" "b" [(0, 60), (5, 63), (10, 63)]
+  check "PT05 inclusive tolerance preserves destination and re-signs" (updated.patches == [expected])
+  let target := Address.mk result.history.cursor "lead" "new"
+  let some edge := trace result target | throw (IO.userError "missing origin")
+  check "PT06 source and previous destination are distinct" (edge.source == address &&
+    edge.previous == some ⟨branch.cursor, "lead", "dst"⟩ && uses result address == [edge])
+  let restored ← requireOk (History.undo replay result.history)
+  check "PT07 one edge undoes to destination, not source" (result.history.seq == branch.seq + 1 && restored.present == branch.present)
+  let replayed ← requireOk (History.redo replay restored)
+  check "PT08 redo reproduces the transfer" (replayed.present == result.history.present)
+  let archived ← requireOk (locate result "take")
+  let points ← requireOk (slice digest archived)
+  check "PT09 tag survives source pruning without drift" (result.history.rootSeq > address.node && points == [(0, 60), (10, 62)])
+  check "PT10 stale destination rejected" (failed (transplant digest result request) (.history (.stalePin branch.cursor result.history.cursor)))
+  check "PT11 destination span is half-open" (failed (transplant digest current { request with note := "short" })
+    (.pin (.pitchOffsetOutOfRange "short" 10 10)))
+  check "PT12 reused ID remains forbidden" (failed (transplant digest current { request with fresh := "dst", mode := .replace })
+    (.history (.execFailed (.trackInvalid "lead" (.duplicatePatchId "dst")))))
+  let replaced ← requireOk (transplant digest current { request with mode := .replace })
+  let replacedTrack ← requireOk (Workspace.fetchTrack replaced.history.present "lead")
+  check "PT13 replace drops prior points explicitly" (replacedTrack.patches == [pitch "new" "b" points])
+  check "PT14 historical digest mismatch not tolerated" (failed (slice (fun _ => "other") archived) (.staleBase "src"))
+  check "PT15 graph upstream excludes independent component" (Generic.upstream graph 2 == [0, 1, 2])
+  check "PT16 graph impact excludes sibling input" (Generic.downstream graph 0 == [0, 2])
+  let imported ← requireOk (transplant digest result
+    { request with cursor := result.history.cursor, note := "a", fresh := "again" })
+  let after ← requireOk (Workspace.fetchTrack imported.history.present "lead")
+  check "PT17 import from pruned branch into unoccupied note"
+    (after.patches == [expected, pitch "again" "a" points] && (uses imported address).length == 2)
+  check "PT18 non-tip commit would break single-step undo"
+    (failed (transplant digest { result with history := restored } request) .notAtTip)
+  IO.println "All 18 NeumeCore PitchTransfer checks passed."
+
+end NeumeCore.PitchTransferChecks
