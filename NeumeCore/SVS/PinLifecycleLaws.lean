@@ -400,9 +400,8 @@ theorem lower_rejects_ambiguous_output_pins
     rcases hout with h1t | h2t
     · simp [h1t]
     · simp [h2t]
-  cases hc : pin1.channel <;> rw [hc] at hch
-  · simp [lower, lowerAux, h1, h2, hc, ← hch, hsame, putChannelPin, lookupAssoc, putAssoc, hor]
-  · simp [lower, lowerAux, h1, h2, hc, ← hch, hsame, putChannelPin, lookupAssoc, putAssoc, hor]
+  cases hc : pin1.channel <;> rw [hc] at hch <;>
+    simp [lower, lowerAux, h1, h2, hc, ← hch, hsame, putChannelPin, lookupAssoc, putAssoc, hor]
 
 theorem loweredPins_fallback_legacy_requires_checkedPins
     (caps : RuntimeCapabilities) (notes : List PinNote) (resolved : List ResolvedPin)

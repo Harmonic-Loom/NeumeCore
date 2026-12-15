@@ -29,6 +29,7 @@ inductive PayloadSchema where
   | pitchCurveV1
   | phonemeDurationV1
   | scorePitchV2
+  | pitchOffsetV2
   | phonemeDurationV2
   | pitchCurveV2
   | modelOutputV1
@@ -55,6 +56,7 @@ def describe : PayloadSchema → Descriptor
   | .pitchCurveV1 => ⟨.pitchCurveV1, .pinInputV1, .score⟩
   | .phonemeDurationV1 => ⟨.phonemeDurationV1, .pinInputV1, .correspondence⟩
   | .scorePitchV2 => ⟨.scorePitchV2, .scoreRegionV1, .score⟩
+  | .pitchOffsetV2 => ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩
   | .phonemeDurationV2 => ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩
   | .pitchCurveV2 => ⟨.pitchCurveV2, .scoreRegionV1, .score⟩
   | .modelOutputV1 => ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩
@@ -62,7 +64,7 @@ def describe : PayloadSchema → Descriptor
 /-- payload 世代：1 = legacy，2 = v2，3 = model_output_v1（对照 `Neume.Pin.Schema.payload_generation/1`）。 -/
 def payloadGeneration : PayloadSchema → Nat
   | .pitchPointsV1 | .pitchCurveV1 | .phonemeDurationV1 => 1
-  | .scorePitchV2 | .phonemeDurationV2 | .pitchCurveV2 => 2
+  | .scorePitchV2 | .pitchOffsetV2 | .phonemeDurationV2 | .pitchCurveV2 => 2
   | .modelOutputV1 => 3
 
 /-- `replace_pin` 准入判定：

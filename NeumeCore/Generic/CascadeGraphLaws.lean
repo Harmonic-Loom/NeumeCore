@@ -13,13 +13,7 @@ theorem runCascadeGraph_eq_cascade {P E : Type} (c : Cascade P E) :
     runCascadeGraph c = runCascade c := by
   unfold runCascadeGraph
   rw [evaluate.eq_def]
-  change (match evaluate cascadeGraph (fun _ => c) cascadeCompute ⟨0, by decide⟩ with
-    | .error err => .error err
-    | .ok prepared => .ok (c.finish (match c.second prepared with
-      | .ok result => c.accept prepared result
-      | .error err => c.recover prepared err))) = runCascade c
-  rw [cascadeGraph_first]
-  unfold runCascade
-  cases c.first () <;> rfl
+  change c.complete (evaluate cascadeGraph (fun _ => c) cascadeCompute ⟨0, by decide⟩) = _
+  rw [cascadeGraph_first, runCascade]
 
 end NeumeCore.Generic

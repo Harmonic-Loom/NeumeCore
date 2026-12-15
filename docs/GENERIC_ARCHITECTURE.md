@@ -214,7 +214,10 @@ SVS 数据与投影位于 `SVS/OutputCore`；时长/音高生产者、通道切�
 
 ### 后续边界
 
-原两阶段 `CascadeGraph` 兼容实例保持冻结，Result 仍是 `finish` 的返回值而非独立节点；
+`DependencyGraph` 统一定义 `stageChain`。两阶段 `CascadeGraph` 复用 `stageChain 1`，
+顺序与图执行共用 `Cascade.complete` 的恢复规则。Result 仍是 `finish` 的返回值而非独立节点。
+`StageSpec.step` 统一候选生成与验证，顺序执行与缓存未命中通过 `host` 调用它。
+这两种策略共享拓扑，但不能将可恢复的下游错误直接等同于验证拒绝；
 后续可将 SVS 输出适配迁移到 `StageSpec`（拆出 Duration / Pitch / Result 节点及候选/已验证门禁），
 具体运行时的投影与缓存键仍由适配方定义，不作为公共阶段协议。
 这里的失效检查验证声明图的传播，不是已经实现了宿主编辑事件到变化集合的自动映射。
@@ -232,6 +235,6 @@ lake exe neume_core
 第四阶段新增 7 条公开定理和 7 项检查。
 第五阶段新增 18 条公开定理和 12 项检查。
 第六阶段新增通用内容寻址缓存 6 项检查。
-当前工程为 492 条公开定理，全部检查合计 534 项。
+当前工程为 492 条公开定理，全部检查合计 538 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

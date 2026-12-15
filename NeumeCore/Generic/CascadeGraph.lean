@@ -6,17 +6,7 @@ import NeumeCore.Generic.DependencyGraph
 set_option autoImplicit false
 namespace NeumeCore.Generic
 
-def cascadeGraph : DependencyGraph where
-  size := 2
-  parents node := if node.val = 0 then [] else [⟨0, by omega⟩]
-  earlier := by
-    intro node parent h
-    split at h
-    · simp at h
-    · simp only [List.mem_singleton] at h
-      subst parent
-      change 0 < node.val
-      omega
+def cascadeGraph : DependencyGraph := stageChain 1
 
 /-- 策略是显式节点输入。非单父节点分支只使函数全定义；该图的节点 1 不会进入它。 -/
 def cascadeCompute {P E : Type} (node : Fin cascadeGraph.size) (c : Cascade P E)
@@ -25,14 +15,7 @@ def cascadeCompute {P E : Type} (node : Fin cascadeGraph.size) (c : Cascade P E)
     (c.first ()).map c.prepare
   else
     match parents with
-    | [upstream] =>
-        match upstream with
-        | .error err => .error err
-        | .ok prepared =>
-            let next := match c.second prepared with
-              | .ok result => c.accept prepared result
-              | .error err => c.recover prepared err
-            .ok (c.finish next)
+    | [upstream] => c.complete upstream
     | _ => c.first ()
 
 def runCascadeGraph {P E : Type} (c : Cascade P E) : Except E P :=

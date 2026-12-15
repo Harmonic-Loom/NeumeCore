@@ -50,10 +50,9 @@ theorem view_run_eq_run (spec : StageSpec stages Context Facts Value Issue) [Dec
       | succ k =>
           rw [ComputationView.run, evaluate.eq_def, run]
           simp only [Nat.add_sub_cancel, Nat.zero_lt_succ, ↓reduceDIte]
-          change Candidate.verify (spec.check _) (spec.produce _ _
-            [evaluate (stageChain stages) (spec.view.project ctx) spec.view.compute ⟨k, by omega⟩]) = _
+          change spec.host _ ctx
+            [evaluate (stageChain stages) (spec.view.project ctx) spec.view.compute ⟨k, by omega⟩] = _
           rw [← ComputationView.run, view_run_eq_run spec ctx ⟨k, by omega⟩]
-          rfl
 termination_by node.val
 decreasing_by simp_all [stageChain]
 
@@ -78,6 +77,7 @@ theorem run_eq_of_project_eq (spec : StageSpec stages Context Facts Value Issue)
     (h : ∀ i, i.val ≤ node.val → spec.project before i = spec.project after i) :
     spec.run before node = spec.run after node := by
   rw [run, run]
+  unfold host
   have hself := h node (Nat.le_refl _)
   split
   · next hpos =>

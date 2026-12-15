@@ -120,6 +120,14 @@ theorem project_detects_frame_shift (packet : OutputPacket) (noteId : ElemId)
       dsimp only at hstart
       omega
 
+private theorem project_base_fields {packet : OutputPacket} {noteId : ElemId}
+    {proj : OutputProjection} (success : project packet noteId = .ok proj) :
+    proj.values = proj.base.values ∧ proj.segments = proj.base.segments := by
+  unfold project at success
+  split at success
+  · contradiction
+  · cases success; exact ⟨rfl, rfl⟩
+
 /-- 目标音符的局部输出值变化必然导致 `OutputBase` 严格失配（如改音高触发 pitch 输出冲突）。 -/
 theorem project_detects_value_change (packet1 packet2 : OutputPacket) (noteId : ElemId)
     (proj1 proj2 : OutputProjection)
@@ -127,23 +135,9 @@ theorem project_detects_value_change (packet1 packet2 : OutputPacket) (noteId : 
     (h2 : project packet2 noteId = .ok proj2)
     (hval : proj1.values ≠ proj2.values) :
     proj1.base ≠ proj2.base := by
-  unfold project at h1 h2
-  cases hf1 : packet1.segments.filter (fun seg => seg.noteId == some noteId) with
-  | nil =>
-      rw [hf1] at h1
-      cases h1
-  | cons s1 r1 =>
-      rw [hf1] at h1
-      cases hf2 : packet2.segments.filter (fun seg => seg.noteId == some noteId) with
-      | nil =>
-          rw [hf2] at h2
-          cases h2
-      | cons s2 r2 =>
-          rw [hf2] at h2
-          cases h1
-          cases h2
-          intro heq
-          exact hval (congrArg OutputBase.values heq)
+  intro equal
+  apply hval
+  rw [(project_base_fields h1).1, (project_base_fields h2).1, equal]
 
 /-- 目标音符的音素段形状变化必然导致 `OutputBase` 严格失配。 -/
 theorem project_detects_segment_shape_change (packet1 packet2 : OutputPacket) (noteId : ElemId)
@@ -152,23 +146,9 @@ theorem project_detects_segment_shape_change (packet1 packet2 : OutputPacket) (n
     (h2 : project packet2 noteId = .ok proj2)
     (hshape : proj1.segments ≠ proj2.segments) :
     proj1.base ≠ proj2.base := by
-  unfold project at h1 h2
-  cases hf1 : packet1.segments.filter (fun seg => seg.noteId == some noteId) with
-  | nil =>
-      rw [hf1] at h1
-      cases h1
-  | cons s1 r1 =>
-      rw [hf1] at h1
-      cases hf2 : packet2.segments.filter (fun seg => seg.noteId == some noteId) with
-      | nil =>
-          rw [hf2] at h2
-          cases h2
-      | cons s2 r2 =>
-          rw [hf2] at h2
-          cases h1
-          cases h2
-          intro heq
-          exact hshape (congrArg OutputBase.segments heq)
+  intro equal
+  apply hshape
+  rw [(project_base_fields h1).2, (project_base_fields h2).2, equal]
 
 /-- 跨音符/跨乐句与同音改词隔离：只要目标音符命中的段、帧偏移、帧率、通道与局部切片值不变，
 其余音符的段或帧变动严格不改变目标音符的 `OutputBase`。 -/

@@ -5,12 +5,12 @@ namespace NeumeCore.Generic
 
 theorem cascade_first_failure {P E : Type} (c : Cascade P E) (err : E)
     (h : c.first () = .error err) : runCascade c = .error err := by
-  simp [runCascade, h]
+  simp [runCascade, Cascade.complete, h, Except.map]
 
 theorem cascade_second_failure {P E : Type} (c : Cascade P E) (packet : P) (err : E)
     (hfirst : c.first () = .ok packet) (hsecond : c.second (c.prepare packet) = .error err) :
     runCascade c = .ok (c.finish (c.recover (c.prepare packet) err)) := by
-  simp [runCascade, hfirst, hsecond]
+  simp [runCascade, Cascade.complete, hfirst, hsecond, Except.map]
 
 /-- 恢复与最终处理都保持某项成果时，级联失败后该成果仍保留。
 保留能力是实例的证明义务，不是通用管线擅自假定的生理/计算独立性。 -/

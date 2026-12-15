@@ -38,13 +38,12 @@ theorem runPipeline_eq_reference (digest : OutputBase → String) (producer : Ou
       runPipelineReference digest producer durationPins pitchPins := by
   unfold runPipeline
   rw [Generic.runCascadeGraph_eq_cascade]
-  unfold Generic.runCascade outputCascade runPipelineReference
+  unfold Generic.runCascade Generic.Cascade.complete outputCascade runPipelineReference
   dsimp only
   cases producer.runDuration with
   | error err => rfl
   | ok packet =>
-      dsimp only
+      dsimp only [Except.map]
       cases producer.runPitch (merge digest packet durationPins) <;> rfl
 
 end NeumeCore.Output
-

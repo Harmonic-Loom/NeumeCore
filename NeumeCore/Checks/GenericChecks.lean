@@ -1,3 +1,4 @@
+import NeumeCore.Checks.Support
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws
 import NeumeCore.Generic.DependencyGraphLaws
@@ -13,28 +14,10 @@ set_option autoImplicit false
 
 namespace NeumeCore.GenericChecks
 
+open NeumeCore.CheckSupport renaming check → assertEqual
+open scoped NeumeCore.CheckSupport
+
 open NeumeCore.Generic NeumeCore.Instances
-
-private instance {ε α : Type} [DecidableEq ε] [DecidableEq α] : DecidableEq (Except ε α)
-  | .ok left, .ok right =>
-      if heq : left = right then
-        isTrue (by subst heq; rfl)
-      else
-        isFalse (by intro h; cases h; exact heq rfl)
-  | .error left, .error right =>
-      if heq : left = right then
-        isTrue (by subst heq; rfl)
-      else
-        isFalse (by intro h; cases h; exact heq rfl)
-  | .ok _, .error _ => isFalse (by intro h; cases h)
-  | .error _, .ok _ => isFalse (by intro h; cases h)
-
-private def assertEqual {α : Type} [Repr α] [DecidableEq α]
-    (name : String) (actual expected : α) : IO Unit := do
-  if actual = expected then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual: {repr actual}")
 
 private def score : ScoreAdapter.State :=
   { track := "track"

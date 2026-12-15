@@ -12,19 +12,6 @@ set_option autoImplicit false
 
 namespace NeumeCore.Generic
 
-/-- `stages` 个计算阶段加一个最终结果节点；节点 `i > 0` 只依赖节点 `i - 1`。 -/
-def stageChain (stages : Nat) : DependencyGraph where
-  size := stages + 1
-  parents node :=
-    if h : 0 < node.val then [⟨node.val - 1, by omega⟩] else []
-  earlier node parent h := by
-    split at h
-    · simp only [List.mem_singleton] at h
-      subst parent
-      change node.val - 1 < node.val
-      omega
-    · simp at h
-
 /-- 节点在 DAG 中的输出：要么是通过门禁的已验证产物，要么是被拒绝的问题列表。 -/
 abbrev StageOutcome (Value Issue : Type) := Except (List Issue) (Verified Value)
 
@@ -39,26 +26,31 @@ namespace StageSpec
 
 variable {stages : Nat} {Context Facts Value Issue : Type}
 
+def step (spec : StageSpec stages Context Facts Value Issue)
+    (node : Fin (stageChain stages).size) (facts : Facts)
+    (parents : List (StageOutcome Value Issue)) : StageOutcome Value Issue :=
+  Candidate.verify (spec.check node) (spec.produce node facts parents)
+
 /-- 将阶段规约直接视为计算视图；事实变化即可驱动保守失效传播。 -/
 def view [DecidableEq Facts] (spec : StageSpec stages Context Facts Value Issue) :
     ComputationView (stageChain stages) Context Facts (StageOutcome Value Issue) where
   project := spec.project
-  compute node facts parents := Candidate.verify (spec.check node) (spec.produce node facts parents)
+  compute := spec.step
 
 /-- 读取完整上下文的宿主节点函数。 -/
 def host (spec : StageSpec stages Context Facts Value Issue)
     (node : Fin (stageChain stages).size) (ctx : Context)
     (parents : List (StageOutcome Value Issue)) : StageOutcome Value Issue :=
-  Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)
+  spec.step node (spec.project ctx node) parents
 
 /-- 顺序参考语义：不经过图求值器，直接沿链递归。 -/
 def run (spec : StageSpec stages Context Facts Value Issue) (ctx : Context)
     (node : Fin (stageChain stages).size) : StageOutcome Value Issue :=
   if h : 0 < node.val then
     let prev := spec.run ctx ⟨node.val - 1, by omega⟩
-    Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) [prev])
+    spec.host node ctx [prev]
   else
-    Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) [])
+    spec.host node ctx []
 termination_by node.val
 decreasing_by omega
 

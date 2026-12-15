@@ -2,11 +2,29 @@ import NeumeCore.SVS.PinLifecycle
 
 set_option autoImplicit false
 
-namespace NeumeCore.PitchTransfer
+namespace NeumeCore.PinTransfer
 
 open PinLifecycle
 
 abbrev Points := List (Int × Coord)
+
+inductive PointKind where
+  | absolutePitch
+  | pitchOffset
+  deriving Repr, DecidableEq
+
+def PointKind.channel : PointKind → PinChannel
+  | .absolutePitch => .pitch
+  | .pitchOffset => .pitchOffset
+
+def PointKind.encode : PointKind → Points → PinPayload
+  | .absolutePitch => .scorePitchV2
+  | .pitchOffset => .pitchOffsetV2
+
+structure Slice where
+  kind : PointKind
+  points : Points
+  deriving Repr, DecidableEq
 
 structure Address where
   node : NodeId
@@ -93,19 +111,22 @@ def validate (note : PinNote) (points : Points) : Except Error Unit := do
   (checkPitchOffsets note.id ((note.endTick : Int) - note.startTick) offsets).mapError Error.pin
 
 def extract (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch) :
-    Except Error Points := do
-  let .scorePitchV2 points := patch.payload | throw (.unsupported patch.pid)
+    Except Error Slice := do
+  let segment : Slice ← match patch.payload with
+    | .scorePitchV2 points => pure ⟨.absolutePitch, points⟩
+    | .pitchOffsetV2 points => pure ⟨.pitchOffset, points⟩
+    | _ => throw (.unsupported patch.pid)
   let .ordinal anchor := patch.anchor | throw (.unsupported patch.pid)
-  if anchor.refs != [patch.noteId] || patch.trackId != track.id || patch.pinChannel? != some .pitch ||
+  if anchor.refs != [patch.noteId] || patch.trackId != track.id || patch.pinChannel? != some segment.kind.channel ||
       !patch.alignedIn track.space || !patch.semanticsImplemented track.extras then
     throw (.unsupported patch.pid)
   let some note := findNote track.notes patch.noteId | throw (.pin (.unknownNote patch.noteId))
   if patch.baseDigest != digest (.scoreRegionV1 (deriveScoreRegionV1 track.id note)) then
     throw (.staleBase patch.pid)
-  validate note points
-  return points
+  validate note segment.points
+  return segment
 
-def slice (digest : PinBase → String) (tag : Tag) : Except Error Points := do
+def slice (digest : PinBase → String) (tag : Tag) : Except Error Slice := do
   let track ← (Workspace.fetchTrack tag.snapshot tag.source.track).mapError Error.workspace
   let some patch := findAlivePatch track.patches tag.source.patch
     | throw (.pin (.patchNotAlive tag.source.patch))
@@ -114,7 +135,7 @@ def slice (digest : PinBase → String) (tag : Tag) : Except Error Points := do
 def accepts (tolerance reference observed : Coord) : Bool :=
   decide (reference ≤ observed + tolerance ∧ observed ≤ reference + tolerance)
 
-def compose (mode : Mode) (source target : Points) : Except Error Points := do
+private def compose (mode : Mode) (source target : Points) : Except Error Points := do
   match mode with
   | .replace => return source
   | .merge tolerance =>
@@ -140,31 +161,35 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   if history.maxEdges < 2 then throw .shortHistory
   let tag ← locate session request.tag
   if tag.snapshot.tpqn != history.present.tpqn then throw .incompatibleGrid
-  let points ← slice digest tag
+  let segment ← slice digest tag
+  let channel := segment.kind.channel
   let track ← (Workspace.fetchTrack history.present request.track).mapError Error.workspace
   let some note := findNote (SvsTrack.notes track) request.note | throw (.pin (.unknownNote request.note))
   let existing := track.patches.filter fun patch =>
-    patch.noteId == request.note && patch.pinChannel? == some .pitch
+    patch.noteId == request.note && patch.pinChannel? == some channel
   let (previous, prior) ← match existing with
     | [] => pure (none, [])
     | [old] => do
       let prior ← extract digest track old
-      pure (some (Address.mk request.cursor request.track old.pid), prior)
+      pure (some (Address.mk request.cursor request.track old.pid), prior.points)
     | _ => throw .ambiguousTarget
-  let merged ← compose request.mode points prior
+  let merged ← compose request.mode segment.points prior
   validate note merged
-  let replacement := EditPatch.mkSvs request.fresh request.track note.id .pitch
-    (digest (.scoreRegionV1 (deriveScoreRegionV1 request.track note))) (.scorePitchV2 merged) track.space.version
+  let payload := segment.kind.encode merged
+  let descriptor ← (describePayload channel payload).mapError Error.pin
+  let base ← (deriveBase request.track (SvsTrack.notes track) none none note.id descriptor).mapError Error.pin
+  let replacement := EditPatch.mkSvs request.fresh request.track note.id channel
+    (digest base) payload track.space.version
   if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
-  let discards := previous.toList.map fun address => (address.track, address.patch, "pitch_transfer")
-  return ⟨.repatchPatches discards [replacement] "PitchTransfer", tag.source, previous⟩
+  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
+  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
 
 def transplant (digest : PinBase → String) (session : Session) (request : Request) :
     Except Error Session := do
   let plan ← prepare digest session request
   let next ← (History.run replay session.history plan.command (some request.cursor)
-    (some "pitch_transfer")).mapError Error.history
+    (some "pin_transfer")).mapError Error.history
   let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩
   return { session with history := next, origins := edge :: session.origins }
 
-end NeumeCore.PitchTransfer
+end NeumeCore.PinTransfer

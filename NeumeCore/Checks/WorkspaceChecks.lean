@@ -1,3 +1,4 @@
+import NeumeCore.Checks.Support
 import NeumeCore.Editing.WorkspaceLaws
 
 /-!
@@ -21,6 +22,8 @@ set_option autoImplicit false
 
 namespace NeumeCore.WorkspaceChecks
 
+open NeumeCore.CheckSupport
+
 open NeumeCore
 
 private abbrev WVal := String
@@ -31,28 +34,6 @@ private abbrev TestTrack := Track WVal WMeta WExtras WPayload
 private abbrev TestWS := Workspace WVal WMeta WExtras WPayload
 private abbrev TestCmd := Command WVal WMeta WExtras WPayload
 private abbrev TestHist := History TestWS TestCmd
-
-private def check {α : Type} [Repr α] [DecidableEq α]
-    (name : String) (actual expected : α) : IO Unit := do
-  if actual = expected then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
-
-private def checkExcept {ε α : Type} [Repr ε] [Repr α] [DecidableEq ε] [DecidableEq α]
-    (name : String) (actual expected : Except ε α) : IO Unit := do
-  let equal := match actual, expected with
-    | .ok a, .ok b => decide (a = b)
-    | .error e, .error f => decide (e = f)
-    | _, _ => false
-  if equal then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
-
-private def unwrapOk {ε α : Type} [Repr ε] (label : String) : Except ε α → IO α
-  | .ok a => pure a
-  | .error e => throw (IO.Error.userError s!"{label}: unexpected error {repr e}")
 
 private def mkTrack (id : TrackId) (kind : TrackKind) : TestTrack :=
   { id := id, kind := kind, metadata := "", extras := "" }
@@ -78,20 +59,20 @@ def run : IO Unit := do
   let audio := mkTrack "audio" .audio
 
   -- W01: 双命名空间守卫
-  checkExcept "W01a addTrack rejects global: prefix"
+  check "W01a addTrack rejects global: prefix"
     (Workspace.addTrack ws0 (mkTrack "global:other" .vocal))
     (.error (.globalIdReserved "global:other"))
-  checkExcept "W01b addTrack rejects tempo kind in tracks"
+  check "W01b addTrack rejects tempo kind in tracks"
     (Workspace.addTrack ws0 (mkTrack "t2" .tempo))
     (.error (.tempoTrackInTracks "t2"))
   let ws1 ← unwrapOk "add vocal" (Workspace.addTrack ws0 vocal)
-  checkExcept "W01c addTrack rejects duplicate track id"
+  check "W01c addTrack rejects duplicate track id"
     (Workspace.addTrack ws1 vocal)
     (.error (.trackIdTaken "vocal"))
-  checkExcept "W01d removeTrack rejects global:tempo"
+  check "W01d removeTrack rejects global:tempo"
     (Workspace.removeTrack ws1 Workspace.tempoGlobalId)
     (.error (.globalTrackImmutable Workspace.tempoGlobalId))
-  checkExcept "W01e removeTrack rejects unknown track"
+  check "W01e removeTrack rejects unknown track"
     (Workspace.removeTrack ws1 "nope")
     (.error (.unknownTrack "nope"))
 
@@ -104,18 +85,18 @@ def run : IO Unit := do
   check "W02c putTrackMetadata preserves editVersion" ws2m.editVersion 2
   let ws2ts ← unwrapOk "setTimeSigs" (Workspace.setTimeSigs ws2m [(1, (4, 4)), (3, (3, 4))])
   check "W02d setTimeSigs preserves editVersion" ws2ts.editVersion 2
-  checkExcept "W02e setTimeSigs rejects malformed"
+  check "W02e setTimeSigs rejects malformed"
     (Workspace.setTimeSigs ws2ts []) (.error .invalidTimeSigs)
   let ws3 ← unwrapOk "putExtras" (Workspace.putTrackExtras ws2ts "vocal" "vb=asaritsu")
   check "W02f putTrackExtras bumps editVersion" ws3.editVersion 3
 
   -- W03: 原子多轨批次、乐观锁与纯内容编辑不覆写 clock
-  checkExcept "W03a applyBatches rejects empty"
+  check "W03a applyBatches rejects empty"
     (Workspace.applyBatches ws3 3 []) (.error .emptyBatches)
-  checkExcept "W03b applyBatches rejects stale expectedVersion"
+  check "W03b applyBatches rejects stale expectedVersion"
     (Workspace.applyBatches ws3 2 [mkNoteInsertBatch "vocal" "n1" none 0 480 "la"])
     (.error (.versionConflict 2 3))
-  checkExcept "W03c atomic rollback when second track fails"
+  check "W03c atomic rollback when second track fails"
     (Workspace.applyBatches ws3 3
       [ mkNoteInsertBatch "vocal" "n1" none 0 480 "la",
         ("missing_track", [.insert "x" none], {}) ])
@@ -177,14 +158,14 @@ def run : IO Unit := do
     { id := none, trackId := "vocal",
       anchor := .metric { coord := .frame, start := 0, stop := 50, atVersion := 1 },
       channel := "pitch", payload := "p_frame" }
-  checkExcept "W05a frame anchor on tick track rejected without frameRate"
+  check "W05a frame anchor on tick track rejected without frameRate"
     (Workspace.attachPatches defaultPatchIdMinter wsNoFps1 [framePatch])
     (.error .missingFrameRate)
   let tickOnAudio : EditPatch WPayload :=
     { id := none, trackId := "audio",
       anchor := .metric { coord := .tick, start := 0, stop := 100, atVersion := 0 },
       channel := "gain", payload := "p_bad" }
-  checkExcept "W05b tick anchor on audio frame-domain track rejected"
+  check "W05b tick anchor on audio frame-domain track rejected"
     (Workspace.attachPatches defaultPatchIdMinter ws5 [tickOnAudio])
     (.error (.anchorCoordMismatch .tick .frame))
 
@@ -326,7 +307,7 @@ def run : IO Unit := do
   hb ← unwrapOk "H branch timeSigs" (History.run execR hb (.setTimeSigs [(1, (3, 4))]))
   check "W08f branched workspace history triggered squash within maxEdges"
     (hb.rootSeq > 0 && hb.seq - hb.rootSeq ≤ hb.maxEdges) true
-  checkExcept "W08g restore(toSnapshot) round-trips full Workspace History bitwise"
+  check "W08g restore(toSnapshot) round-trips full Workspace History bitwise"
     (History.restore execR (History.toSnapshot hb)) (.ok hb)
 
   -- W09: Patch ID 单调铸造、永久墓碑与 Track 内作用域
@@ -347,11 +328,11 @@ def run : IO Unit := do
   let duplicatePatch : EditPatch WPayload := { ordPatch with id := some "dup" }
   let (wsDup, _) ← unwrapOk "W09 seed explicit id"
     (Workspace.attachPatches defaultPatchIdMinter wsId2 [duplicatePatch])
-  checkExcept "W09c explicit duplicate id rejected"
+  check "W09c explicit duplicate id rejected"
     (Workspace.attachPatches defaultPatchIdMinter wsDup [duplicatePatch])
     (.error (.trackInvalid "vocal" (.duplicatePatchId "dup")))
   let sameOld : EditPatch WPayload := { ordPatch with id := some pid1 }
-  checkExcept "W09d repatch cannot reuse discarded id"
+  check "W09d repatch cannot reuse discarded id"
     (Command.execute defaultPatchIdMinter wsId2
       (.repatchPatches [("vocal", pid1, "replace")] [sameOld]))
     (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
@@ -363,7 +344,7 @@ def run : IO Unit := do
     | _ => ""
   check "W09e successful repatch mints a fresh identity" (repatchedPid != pid1) true
   let (_, wsRepDrained) := Workspace.takeDeadPatches wsRep
-  checkExcept "W09f draining graveyard does not revive id"
+  check "W09f draining graveyard does not revive id"
     (Workspace.attachPatches defaultPatchIdMinter wsRepDrained [sameOld])
     (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
   let sharedAudio : EditPatch WPayload := { duplicatePatch with trackId := "audio" }
@@ -376,36 +357,36 @@ def run : IO Unit := do
 
   -- W10: patchesAdd / addTrack 与 Track 生命周期守卫
   let noIdAdd : EditPatch WPayload := { ordPatch with id := none }
-  checkExcept "W10a patchesAdd requires resolved id"
+  check "W10a patchesAdd requires resolved id"
     (Workspace.applyBatch ws5 "vocal" 5 [] { patchesAdd := [noIdAdd] })
     (.error (.trackInvalid "vocal" .missingPatchId))
   let foreignAdd : EditPatch WPayload := { duplicatePatch with trackId := "missing" }
-  checkExcept "W10b patchesAdd cannot disagree with containing track"
+  check "W10b patchesAdd cannot disagree with containing track"
     (Workspace.applyBatch ws5 "vocal" 5 [] { patchesAdd := [foreignAdd] })
     (.error (.trackInvalid "vocal" (.patchTrackMismatch "vocal" "missing")))
   let tickAudioAdd : EditPatch WPayload :=
     { duplicatePatch with
       trackId := "audio"
       anchor := .metric { coord := .tick, start := 0, stop := 100, atVersion := 0 } }
-  checkExcept "W10c patchesAdd shares anchor-domain guard"
+  check "W10c patchesAdd shares anchor-domain guard"
     (Workspace.applyBatch ws5 "audio" 5 [] { patchesAdd := [tickAudioAdd] })
     (.error (.anchorCoordMismatch .tick .frame))
-  checkExcept "W10d patchesAdd cannot reuse historically seen id"
+  check "W10d patchesAdd cannot reuse historically seen id"
     (Workspace.applyBatch wsId2 "vocal" 5 [] { patchesAdd := [sameOld] })
     (.error (.trackInvalid "vocal" (.duplicatePatchId pid1)))
   let badNewTrack : TestTrack :=
     { mkTrack "bad" .vocal with patches := [foreignAdd], seenPatchIds := ["dup"] }
-  checkExcept "W10e addTrack validates prepopulated patch ownership"
+  check "W10e addTrack validates prepopulated patch ownership"
     (Workspace.addTrack ws5 badNewTrack)
     (.error (.trackInvalid "bad" (.patchTrackMismatch "bad" "missing")))
   let wsRemoved ← unwrapOk "W10 remove audio" (Workspace.removeTrack ws5 "audio")
-  checkExcept "W10f removed track id cannot be reincarnated"
+  check "W10f removed track id cannot be reincarnated"
     (Workspace.addTrack wsRemoved audio) (.error (.trackIdRetired "audio"))
 
   -- W11: 原始状态的全量校验同样覆盖 Patch 身份
   let invalidRawTrack : TestTrack := { vocal with patches := [noIdAdd] }
   let invalidRawWs : TestWS := { ws5 with tracks := putAssoc ws5.tracks "vocal" invalidRawTrack }
-  checkExcept "W11 full validate rejects stored patch without id"
+  check "W11 full validate rejects stored patch without id"
     (Workspace.validate invalidRawWs) (.error (.trackInvalid "vocal" .missingPatchId))
 
   -- W12: tempo 纯内容修改/删除读取独立编辑版本快照

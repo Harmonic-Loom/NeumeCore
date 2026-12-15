@@ -152,7 +152,7 @@ def cachedStep {stages : Nat} {Context Facts Value Issue Opts Key : Type}
     (cache : CacheState Key Value Issue) :
     StageOutcome Value Issue × CacheState Key Value Issue × Bool :=
   let key := stepKey spec policy ctx node parents
-  let fresh := Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)
+  let fresh := spec.host node ctx parents
   match cache.metaStore.get key with
   | some entry =>
       match hydrate cache.storeId cache.blobs entry.output with

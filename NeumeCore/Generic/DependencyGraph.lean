@@ -15,6 +15,19 @@ structure DependencyGraph where
   parents : Fin size → List (Fin size)
   earlier : ∀ node parent, parent ∈ parents node → parent.val < node.val
 
+/-- `stages` 个计算阶段加一个最终结果节点；节点 `i > 0` 只依赖节点 `i - 1`。 -/
+def stageChain (stages : Nat) : DependencyGraph where
+  size := stages + 1
+  parents node :=
+    if h : 0 < node.val then [⟨node.val - 1, by omega⟩] else []
+  earlier node parent h := by
+    split at h
+    · simp only [List.mem_singleton] at h
+      subst parent
+      change node.val - 1 < node.val
+      omega
+    · simp at h
+
 /-- 声明式失效关系：直接改变的节点及沿依赖边到达的节点。 -/
 inductive Affected (g : DependencyGraph) (changed : Fin g.size → Bool) :
     Fin g.size → Prop where

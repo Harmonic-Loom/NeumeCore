@@ -84,6 +84,7 @@ def describePayload (channel : PinChannel) (payload : PinPayload) :
   | .pitch, .pitchPointsV1 _ => .ok (describe .pitchPointsV1)
   | .pitch, .pitchCurveV1 _ => .ok (describe .pitchCurveV1)
   | .pitch, .scorePitchV2 _ => .ok (describe .scorePitchV2)
+  | .pitchOffset, .pitchOffsetV2 _ => .ok (describe .pitchOffsetV2)
   | .pitch, .pitchCurveV2 _ => .ok (describe .pitchCurveV2)
   | .pitch, .modelOutputV1 .pitch (.pitch _) => .ok (describe .modelOutputV1)
   | .duration, .phonemeDurationV1 _ => .ok (describe .phonemeDurationV1)
@@ -213,7 +214,7 @@ def expressible {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes 
     (noteId : ElemId) (payload : PinPayload) : Except LifecycleError Unit :=
   match payload with
   | .pitchPointsV1 _ | .pitchCurveV1 _ => .ok ()
-  | .scorePitchV2 values =>
+  | .scorePitchV2 values | .pitchOffsetV2 values =>
       match findNote notes noteId with
       | none => .error (.unknownNote noteId)
       | some note =>
@@ -282,6 +283,7 @@ structure ResolvedPin where
 
 inductive LoweredPayload where
   | pitchPoints (points : List (Int × Coord))
+  | pitchOffsets (points : List (Int × Coord))
   | pitchCurve (points : List CurvePointV1)
   | phonemeDuration (durations : List (Int × Int))
   | modelOutput
@@ -300,6 +302,7 @@ end LoweredPayload
 
 structure LoweredPins where
   pitch : List (ElemId × LoweredPayload) := []
+  pitchOffset : List (ElemId × LoweredPayload) := []
   duration : List (ElemId × LoweredPayload) := []
   deriving Repr, DecidableEq
 
@@ -332,6 +335,10 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
         match findNote notes pin.noteId with
         | none => .error (.unknownNote pin.noteId)
         | some note => .ok (.pitchPoints (lowerPitchV2 note.startTick values))
+    | .pitchOffsetV2 values =>
+        match findNote notes pin.noteId with
+        | none => .error (.unknownNote pin.noteId)
+        | some note => .ok (.pitchOffsets (lowerPitchV2 note.startTick values))
     | .pitchCurveV2 points =>
         match findNote notes pin.noteId with
         | none => .error (.unknownNote pin.noteId)
@@ -351,21 +358,21 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
 
 def putChannelPin (acc : LoweredPins) (channel : PinChannel) (noteId : ElemId)
     (payload : LoweredPayload) : Except LifecycleError LoweredPins :=
-  let bucket := match channel with | .pitch => acc.pitch | .duration => acc.duration
+  let bucket := match channel with
+    | .pitch => acc.pitch
+    | .pitchOffset => acc.pitchOffset
+    | .duration => acc.duration
+  let updated := putAssoc bucket noteId payload
+  let result := match channel with
+    | .pitch => { acc with pitch := updated }
+    | .pitchOffset => { acc with pitchOffset := updated }
+    | .duration => { acc with duration := updated }
   match lookupAssoc bucket noteId with
   | some prev =>
       if prev.isModelOutput || payload.isModelOutput then
         .error (.ambiguousOutputPins channel noteId)
-      else
-        let nextBucket := putAssoc bucket noteId payload
-        .ok (match channel with
-          | .pitch => { acc with pitch := nextBucket }
-          | .duration => { acc with duration := nextBucket })
-  | none =>
-      let nextBucket := putAssoc bucket noteId payload
-      .ok (match channel with
-        | .pitch => { acc with pitch := nextBucket }
-        | .duration => { acc with duration := nextBucket })
+      else .ok result
+  | none => .ok result
 
 def lowerAux (notes : List PinNote) (memberships : List Membership)
     (acc : LoweredPins) : List ResolvedPin → Except LifecycleError LoweredPins

@@ -158,7 +158,7 @@ theorem run_eq_of_expectedParents {stages : Nat} {Context Facts Value Issue Opts
     (hstab : ValuePreserving policy.stabilize)
     (hpar : parents = expectedParents spec policy ctx node) :
     spec.run ctx node =
-      Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents) := by
+      spec.host node ctx parents := by
   subst hpar
   rw [StageSpec.run]
   simp only [expectedParents, stabilizeOutcome_id hstab]
@@ -252,7 +252,7 @@ theorem storeFresh_spec {stages : Nat} {Context Facts Value Issue Opts Key : Typ
     (hinj : Function.Injective policy.digestValue)
     (hwf : BlobStoreWellFormed policy.digestValue cache.blobs)
     (fresh : StageOutcome Value Issue)
-    (hfresh : fresh = Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)) :
+    (hfresh : fresh = spec.host node ctx parents) :
     let res := storeFresh spec policy ctx node parents cache fresh
     res.1 = stabilizeOutcome policy.stabilize (spec.run ctx node) ∧
     res.2.1.storeId = cache.storeId ∧
@@ -264,31 +264,31 @@ theorem storeFresh_spec {stages : Nat} {Context Facts Value Issue Opts Key : Typ
         .ok (stabilizeOutcome policy.stabilize (spec.run ctx node))) := by
   subst fresh
   have hout : stabilizeOutcome policy.stabilize
-      (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)) =
+      (spec.host node ctx parents) =
       stabilizeOutcome policy.stabilize (spec.run ctx node) := by
     rw [run_eq_of_expectedParents spec policy ctx node parents hstab hpar]
   have hkey : stepKey spec policy ctx node parents =
       stepKey spec policy ctx node (expectedParents spec policy ctx node) := by rw [hpar]
   rw [storeFresh]
   cases hdehy : dehydrate cache.storeId policy.stabilize policy.digestValue cache.blobs
-      (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)) with
+      (spec.host node ctx parents) with
   | mk blobs' output =>
       have hhyd := hydrate_dehydrate cache.storeId policy.stabilize policy.digestValue cache.blobs
-        (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents))
+        (spec.host node ctx parents)
       rw [hdehy] at hhyd
       have hmono : ∀ (k : Key) (v : Value), cache.blobs.get k = some v → blobs'.get k = some v := by
         intro k v hk
         have h := (dehydrate_preserves_blobs (Issue := Issue) (storeId := cache.storeId)
           (stabilize := policy.stabilize) hinj hwf
-          (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents))).1
+          (spec.host node ctx parents)).1
         unfold BlobStorePreserves at h
-        have h' := h (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents)) k v hk
+        have h' := h (spec.host node ctx parents) k v hk
         rw [hdehy] at h'
         exact h'
       have hwf' : BlobStoreWellFormed policy.digestValue blobs' := by
         have h := (dehydrate_preserves_blobs (Issue := Issue) (storeId := cache.storeId)
           (stabilize := policy.stabilize) hinj hwf
-          (Candidate.verify (spec.check node) (spec.produce node (spec.project ctx node) parents))).2
+          (spec.host node ctx parents)).2
         rw [hdehy] at h
         exact h
       dsimp only at hhyd ⊢
@@ -542,7 +542,7 @@ theorem cachedRun_preserves_soundAt {stages : Nat} {Context Facts Value Issue Op
               expectedParents spec policy ctx ⟨0, hval⟩ := by simp [expectedParents]
           have hkey0 : stepKey spec policy ctx ⟨0, hval⟩ [] = K →
               stabilizeOutcome policy.stabilize
-                (Candidate.verify (spec.check ⟨0, hval⟩) (spec.produce ⟨0, hval⟩ (spec.project ctx ⟨0, hval⟩) [])) = v := by
+                (spec.host ⟨0, hval⟩ ctx []) = v := by
             intro hk
             rw [← run_eq_of_expectedParents spec policy ctx ⟨0, hval⟩ [] hstab hpar]
             exact hkeyEq ⟨0, hval⟩ (Nat.le_refl _) (by rwa [hpar] at hk)
@@ -575,8 +575,7 @@ theorem cachedRun_preserves_soundAt {stages : Nat} {Context Facts Value Issue Op
             rw [hp]
           have hkeyK1 : stepKey spec policy ctx ⟨k + 1, hval⟩ [prevRes.1] = K →
               stabilizeOutcome policy.stabilize
-                (Candidate.verify (spec.check ⟨k + 1, hval⟩)
-                  (spec.produce ⟨k + 1, hval⟩ (spec.project ctx ⟨k + 1, hval⟩) [prevRes.1])) = v := by
+                (spec.host ⟨k + 1, hval⟩ ctx [prevRes.1]) = v := by
             intro hk
             rw [← run_eq_of_expectedParents spec policy ctx ⟨k + 1, hval⟩ [prevRes.1] hstab hpar]
             exact hkeyEq ⟨k + 1, hval⟩ (Nat.le_refl _) (by rwa [hpar] at hk)

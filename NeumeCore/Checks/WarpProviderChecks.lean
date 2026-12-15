@@ -1,3 +1,4 @@
+import NeumeCore.Checks.Support
 import NeumeCore.Editing.WarpProvider
 
 open NeumeCore
@@ -6,25 +7,9 @@ set_option autoImplicit false
 
 namespace NeumeCore.WarpProviderChecks
 
+open NeumeCore.CheckSupport
+
 private abbrev TestId := String
-
-private def check {α : Type} [Repr α] [DecidableEq α]
-    (name : String) (actual expected : α) : IO Unit := do
-  if actual = expected then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
-
-private def checkExcept {ε α : Type} [Repr ε] [Repr α] [DecidableEq ε] [DecidableEq α]
-    (name : String) (actual expected : Except ε α) : IO Unit := do
-  let equal := match actual, expected with
-    | .ok a, .ok b => decide (a = b)
-    | .error e, .error f => decide (e = f)
-    | _, _ => false
-  if equal then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
 
 private def tickMetric (start stop : Coord) (atVersion : Version) : Anchor.Metric CoordDomain :=
   { coord := .tick, start := start, stop := stop, atVersion := atVersion }
@@ -40,15 +25,15 @@ def run : IO Unit := do
   let wp1 := WarpProvider.tick spans1
 
   -- 结构性操作与空批次返回 identity
-  checkExcept "WP01 empty ops returns identity"
+  check "WP01 empty ops returns identity"
     (wp1 .tick (2, [])) (.ok .identity)
-  checkExcept "WP02 insert returns identity"
+  check "WP02 insert returns identity"
     (wp1 .tick (2, [.insert "n2" (some "n1")])) (.ok .identity)
-  checkExcept "WP03 move returns identity"
+  check "WP03 move returns identity"
     (wp1 .tick (2, [.move "n1" none])) (.ok .identity)
-  checkExcept "WP04 split returns identity"
+  check "WP04 split returns identity"
     (wp1 .tick (2, [.split "n1" ["n1", "n2"]])) (.ok .identity)
-  checkExcept "WP05 merge returns identity"
+  check "WP05 merge returns identity"
     (wp1 .tick (2, [.merge ["n1", "n2"] "n1"])) (.ok .identity)
 
   -- Retime 分段：周围保持恒等，自身区间线性映射
@@ -60,7 +45,7 @@ def run : IO Unit := do
   | .ok w =>
       check "WP06a shrink leaves prefix identity" (Warp.evalAt w 100) (some 100)
       check "WP06b shrink maps interior linearly" (Warp.evalAt w 700) (some 590)
-      checkExcept "WP06c shrink maps interval" (Warp.mapInterval w 480 960)
+      check "WP06c shrink maps interval" (Warp.mapInterval w 480 960)
         (.ok (.ok ((480 : Coord), 720)))
 
   -- 拖动批次 (Move + Retime)：只消费 Retime，空出/越过区不覆盖
@@ -68,7 +53,7 @@ def run : IO Unit := do
   match wpDrag .tick (2, [.move "n1" (some "n2"), .retime "n1" (0, 480) (100, 580)]) with
   | .error e => throw (IO.Error.userError s!"WP07 failed: {repr e}")
   | .ok w =>
-      checkExcept "WP07a drag maps note span" (Warp.mapInterval w 0 480)
+      check "WP07a drag maps note span" (Warp.mapInterval w 0 480)
         (.ok (.ok ((100 : Coord), 580)))
       check "WP07b drag leaves vacated overrun undefined"
         (Warp.evalAt w 500) none
@@ -95,7 +80,7 @@ def run : IO Unit := do
   | .error e => throw (IO.Error.userError s!"WP09 failed: {repr e}")
   | .ok w =>
       check "WP09a overlapping old domains collapse to hole" (Warp.evalAt w 300) none
-      checkExcept "WP09b collapsed hole is undefined" (Warp.mapInterval w 0 240) (.ok .undefined)
+      check "WP09b collapsed hole is undefined" (Warp.mapInterval w 0 240) (.ok .undefined)
       check "WP09c tail above watermark stays identity" (Warp.evalAt w 800) (some 800)
 
   -- 相同分段意图在批内自动去重
@@ -104,7 +89,7 @@ def run : IO Unit := do
   | .error e => throw (IO.Error.userError s!"WP10 failed: {repr e}")
   | .ok w =>
       check "WP10a identical intents dedup eval" (Warp.evalAt w 120) (some 60)
-      checkExcept "WP10b identical intents dedup interval" (Warp.mapInterval w 0 480)
+      check "WP10b identical intents dedup interval" (Warp.mapInterval w 0 480)
         (.ok (.ok ((0 : Coord), 240)))
 
   -- 非单调像碰撞：先占像区者保留，后碰撞的 Retime 段被丢弃为空洞，后续恒等段在水线处截断恢复
@@ -112,7 +97,7 @@ def run : IO Unit := do
   match wpCollide .tick (2, [.retime "n1" (0, 100) (0, 350), .retime "n2" (200, 300) (150, 250)]) with
   | .error e => throw (IO.Error.userError s!"WP11 failed: {repr e}")
   | .ok w =>
-      checkExcept "WP11a earlier segment keeps image" (Warp.mapInterval w 0 100)
+      check "WP11a earlier segment keeps image" (Warp.mapInterval w 0 100)
         (.ok (.ok ((0 : Coord), 350)))
       check "WP11b colliding gap is dropped under watermark" (Warp.evalAt w 150) none
       check "WP11c colliding later retime drops to hole" (Warp.evalAt w 250) none
@@ -126,10 +111,10 @@ def run : IO Unit := do
   | .ok w =>
       check "WP12a deleted span is undefined" (Warp.evalAt w 700) none
       check "WP12b prefix stays identity" (Warp.evalAt w 100) (some 100)
-      checkExcept "WP12c partial coverage clips" (Warp.mapInterval w 240 700)
+      check "WP12c partial coverage clips" (Warp.mapInterval w 240 700)
         (.ok (.clip [((240 : Coord), 480)] [((480 : Coord), 700)]))
 
-  checkExcept "WP13 delete missing id returns identity"
+  check "WP13 delete missing id returns identity"
     (wp1 .tick (2, [.delete "ghost"])) (.ok .identity)
 
   -- v2 retimed n1, v3 deletes it -> hole must use v2's span
@@ -153,13 +138,13 @@ def run : IO Unit := do
   match wpBound .tick (2, [.retime "n1" (0, 480) (0, 240)]) with
   | .error e => throw (IO.Error.userError s!"WP16 failed: {repr e}")
   | .ok w =>
-      checkExcept "WP16 domain extends to live metric anchor"
+      check "WP16 domain extends to live metric anchor"
         (Warp.mapInterval w 4800 5000) (.ok (.ok ((4800 : Coord), 5000)))
 
   -- forCoord / supportedCoords 分派与缺省 tempo 拒绝
   check "WP17 supportedCoords order" WarpProvider.supportedCoords [.frame, .tick]
   let wpTickDispatch := WarpProvider.forCoord .tick spans1
-  checkExcept "WP18 tick-domain forCoord rejects frame without tempo context"
+  check "WP18 tick-domain forCoord rejects frame without tempo context"
     (wpTickDispatch .frame (2, [.retime "n1" (0, 480) (0, 240)]))
     (.error .warpProviderRequired)
   let wpFrameDispatch := WarpProvider.forCoord .frame [(1, [("c1", (0, 100))]), (2, [("c1", (50, 150))])]
@@ -182,7 +167,7 @@ def run : IO Unit := do
     [(0, [("n1", (0, 480)), ("n2", (480, 960))]), (1, [("n1", (0, 240)), ("n2", (480, 960))])]
   let e2eAnchor : Anchor TestId CoordDomain := .metric (tickMetric 0 720 0)
   let e2eProvider := WarpProvider.forCoord .tick e2eSpans [tickMetric 0 720 0]
-  checkExcept "WP20 end-to-end transport over WarpProvider"
+  check "WP20 end-to-end transport over WarpProvider"
     (Transport.transport e2eAnchor space2 e2eProvider)
     (.ok (.clip [tickMetric 0 240 2] [((480 : Coord), 720)]))
 
@@ -194,20 +179,20 @@ def run : IO Unit := do
   }
   let missingCtx : WarpProvider.FrameContext := { baseCtx with tempoPairAt := fun _ => none }
   let wpMissing := WarpProvider.frameOverTick spans1 [] missingCtx
-  checkExcept "FT01 empty batch is identity without needing tempo"
+  check "FT01 empty batch is identity without needing tempo"
     (wpMissing .frame (2, [])) (.ok .identity)
-  checkExcept "FT02 missing tempo steps returns construction error"
+  check "FT02 missing tempo steps returns construction error"
     (wpMissing .frame (2, [.retime "n1" (0, 480) (0, 240)]))
     (.error (.constructionFailed .missingTempoEvents))
 
   let badStartCtx : WarpProvider.FrameContext :=
     { baseCtx with tempoPairAt := fun _ => some ([(480, 120000)], [(480, 120000)]) }
-  checkExcept "FT03 tempo not starting at tick 0 is rejected"
+  check "FT03 tempo not starting at tick 0 is rejected"
     (WarpProvider.frameOverTick spans1 [] badStartCtx .frame (2, [.retime "n1" (0, 480) (0, 240)]))
     (.error (.constructionFailed .invalidTempoSteps))
 
   let nonPosRateCtx : WarpProvider.FrameContext := { baseCtx with frameRate := 0 }
-  checkExcept "FT04 non-positive frameRate is rejected"
+  check "FT04 non-positive frameRate is rejected"
     (WarpProvider.frameOverTick spans1 [] nonPosRateCtx .frame (2, [.retime "n1" (0, 480) (0, 240)]))
     (.error (.constructionFailed .invalidFrameRate))
 
@@ -217,7 +202,7 @@ def run : IO Unit := do
   match wpFt1 .frame (2, [.retime "n1" (0, 480) (0, 240)]) with
   | .error e => throw (IO.Error.userError s!"FT05 failed: {repr e}")
   | .ok w =>
-      checkExcept "FT05 frame anchor rides tick warp through tempo"
+      check "FT05 frame anchor rides tick warp through tempo"
         (Warp.mapInterval w 0 50) (.ok (.ok ((0 : Coord), 25)))
 
   -- 多段 tempo 阶梯：[0,480) at 120 bpm (5/48 f/t), [480,∞) at 60 bpm (5/24 f/t)
@@ -231,11 +216,11 @@ def run : IO Unit := do
   match wpFtMulti .frame (2, [.retime "n1" (0, 480) (0, 240)]) with
   | .error e => throw (IO.Error.userError s!"FT06 failed: {repr e}")
   | .ok w =>
-      checkExcept "FT06a multi-step left interval compresses"
+      check "FT06a multi-step left interval compresses"
         (Warp.mapInterval w 0 50) (.ok (.ok ((0 : Coord), 25)))
-      checkExcept "FT06b multi-step right interval at jump uses arriving piece"
+      check "FT06b multi-step right interval at jump uses arriving piece"
         (Warp.mapInterval w 50 100) (.ok (.ok ((50 : Coord), 100)))
-      checkExcept "FT06c multi-step straddling interval exact rational"
+      check "FT06c multi-step straddling interval exact rational"
         (Warp.mapInterval w 25 75) (.ok (.ok (q 25 2, 75)))
 
   -- 跨版本前后不同 tempo：120 bpm -> 60 bpm，同时音符 retime [0,480] -> [0,240]
@@ -249,17 +234,17 @@ def run : IO Unit := do
       (2, [.retime "n1" (0, 480) (0, 240)]) with
   | .error e => throw (IO.Error.userError s!"FT07 failed: {repr e}")
   | .ok w =>
-      checkExcept "FT07 tempo change 120->60 cancels 2x note shrink"
+      check "FT07 tempo change 120->60 cancels 2x note shrink"
         (Warp.mapInterval w 0 50) (.ok (.ok ((0 : Coord), 50)))
 
   -- tempoShift：纯 tempo 编辑引起的回声映射 T_new ∘ T_old⁻¹
-  checkExcept "FT08 equal tempo steps short-circuit to identity"
+  check "FT08 equal tempo steps short-circuit to identity"
     (WarpProvider.tempoShift (some [(0, 120000)]) (some [(0, 120000)]) 100 480 [frameMetric 0 50 0])
     (.ok .identity)
   match WarpProvider.tempoShift (some [(0, 120000)]) (some [(0, 60000)]) 100 480 [frameMetric 0 50 0] with
   | .error e => throw (IO.Error.userError s!"FT09 failed: {repr e}")
   | .ok w =>
-      checkExcept "FT09 tempoShift 120->60 doubles frame duration"
+      check "FT09 tempoShift 120->60 doubles frame duration"
         (Warp.mapInterval w 0 50) (.ok (.ok ((0 : Coord), 100)))
 
   -- 分数帧率 30000/1001 fps（NTSC），验证精确有理数不落入浮点
@@ -267,7 +252,7 @@ def run : IO Unit := do
   match WarpProvider.tempoShift (some [(0, 120000)]) (some [(0, 60000)]) ntsc 480 [frameMetric 0 30 0] with
   | .error e => throw (IO.Error.userError s!"FT10 failed: {repr e}")
   | .ok w =>
-      checkExcept "FT10 fractional NTSC frameRate stays exact"
+      check "FT10 fractional NTSC frameRate stays exact"
         (Warp.mapInterval w 0 30) (.ok (.ok ((0 : Coord), 60)))
 
   IO.println "All 48 NeumeCore WarpProvider checks passed."

@@ -1,11 +1,11 @@
-import NeumeCore.SVS.PitchTransferLaws
+import NeumeCore.SVS.PinTransferLaws
 import NeumeCore.Generic.DependencyGraphLaws
 
 set_option autoImplicit false
 
-namespace NeumeCore.PitchTransferChecks
+namespace NeumeCore.PinTransferChecks
 
-open PitchTransfer PinLifecycle
+open PinTransfer PinLifecycle
 
 private def check (name : String) (passed : Bool) : IO Unit := do
   unless passed do throw (IO.userError name)
@@ -74,7 +74,8 @@ def run : IO Unit := do
   let replayed ← requireOk (History.redo replay restored)
   check "PT08 redo reproduces the transfer" (replayed.present == result.history.present)
   let archived ← requireOk (locate result "take")
-  let points ← requireOk (slice digest archived)
+  let segment ← requireOk (slice digest archived)
+  let points := segment.points
   check "PT09 tag survives source pruning without drift" (result.history.rootSeq > address.node && points == [(0, 60), (10, 62)])
   check "PT10 stale destination rejected" (failed (transplant digest result request) (.history (.stalePin branch.cursor result.history.cursor)))
   check "PT11 destination span is half-open" (failed (transplant digest current { request with note := "short" })
@@ -94,6 +95,26 @@ def run : IO Unit := do
     (after.patches == [expected, pitch "again" "a" points] && (uses imported address).length == 2)
   check "PT18 non-tip commit would break single-step undo"
     (failed (transplant digest { result with history := restored } request) .notAtTip)
-  IO.println "All 18 NeumeCore PitchTransfer checks passed."
+  let offsets : Points := [(0, -2), (10, 1 / 2)]
+  let delta := EditPatch.mkSvs "delta" "lead" "a" .pitchOffset "lead/a"
+    (.pitchOffsetV2 offsets) track.space.version
+  let dual ← requireOk (History.run replay branch (.attachPatches [delta]))
+  let tagged ← requireOk (remember { current with history := dual } ⟨dual.cursor, "lead", "delta"⟩ "bend" "")
+  let moved ← requireOk (transplant digest tagged { request with tag := "bend", cursor := dual.cursor })
+  let lead ← requireOk (Workspace.fetchTrack moved.history.present "lead")
+  check "PT19 offset transfer leaves absolute pitch untouched"
+    (lead.patches == [prior, delta, EditPatch.mkSvs "new" "lead" "b" .pitchOffset "lead/b"
+      (.pitchOffsetV2 offsets) track.space.version])
+  let resolved ← requireOk (resolvePins "lead" lead.patches)
+  let lowered ← requireOk (lower resolved (SvsTrack.notes lead))
+  check "PT20 lowering shifts time only and keeps both value domains"
+    (lowered.pitchOffset.lookup "b" == some (.pitchOffsets [(480, -2), (490, 1 / 2)]) &&
+     lowered.pitch.lookup "b" == some (.pitchPoints [(485, 63), (490, 63)]))
+  check "PT21 rejects offset payload on absolute channel"
+    ((describePayload .pitch delta.payload).toOption.isNone &&
+      (describePayload .pitchOffset source.payload).toOption.isNone)
+  let back ← requireOk (History.undo replay moved.history)
+  check "PT22 offset transfer undoes in one step" (back.present == dual.present)
+  IO.println "All 22 NeumeCore PinTransfer checks passed."
 
-end NeumeCore.PitchTransferChecks
+end NeumeCore.PinTransferChecks

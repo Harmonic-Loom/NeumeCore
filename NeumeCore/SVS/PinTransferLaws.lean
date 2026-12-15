@@ -1,9 +1,9 @@
-import NeumeCore.SVS.PitchTransfer
+import NeumeCore.SVS.PinTransfer
 import NeumeCore.SVS.PinLifecycleLaws
 
 set_option autoImplicit false
 
-namespace NeumeCore.PitchTransfer
+namespace NeumeCore.PinTransfer
 
 open PinLifecycle
 
@@ -33,7 +33,7 @@ theorem transplant_undo {digest : PinBase → String} {session result : Session}
   | ok plan =>
     rw [planned] at done
     cases committed : History.run replay session.history plan.command (some request.cursor)
-        (some "pitch_transfer") with
+        (some "pin_transfer") with
     | error reason => simp [committed] at done
     | ok next =>
       simp [committed] at done
@@ -41,4 +41,4 @@ theorem transplant_undo {digest : PinBase → String} {session result : Session}
       exact Generic.run_single_edge_and_undo_restores replay PinLifecycle.svsCommand_replayConsistent
         valid window tip _ _ _ committed
 
-end NeumeCore.PitchTransfer
+end NeumeCore.PinTransfer

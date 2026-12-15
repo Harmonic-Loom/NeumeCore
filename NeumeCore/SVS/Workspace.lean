@@ -20,9 +20,9 @@ namespace NeumeCore
 
 namespace PinLifecycle
 
-/-- Neume 的两个 pin channel（对应 `:pitch` 与 `:duration`）。 -/
 inductive PinChannel where
   | pitch
+  | pitchOffset
   | duration
   deriving Repr, DecidableEq
 
@@ -30,10 +30,12 @@ namespace PinChannel
 
 def toString : PinChannel → String
   | .pitch => "pitch"
+  | .pitchOffset => "pitch_offset"
   | .duration => "duration"
 
 def ofString? : String → Option PinChannel
   | "pitch" => some .pitch
+  | "pitch_offset" => some .pitchOffset
   | "duration" => some .duration
   | _ => none
 
@@ -70,6 +72,7 @@ inductive PinPayload where
   | pitchCurveV1 (points : List CurvePointV1)
   | phonemeDurationV1 (durations : List (Int × Int))
   | scorePitchV2 (values : List (Int × Coord))
+  | pitchOffsetV2 (values : List (Int × Coord))
   | pitchCurveV2 (points : List CurvePointV2)
   | phonemeDurationV2 (values : List SegmentDuration)
   | modelOutputV1 (channel : Output.OutputChannel) (payload : Output.OutputPayload)
@@ -82,6 +85,7 @@ def schema : PinPayload → PayloadSchema
   | .pitchCurveV1 _ => .pitchCurveV1
   | .phonemeDurationV1 _ => .phonemeDurationV1
   | .scorePitchV2 _ => .scorePitchV2
+  | .pitchOffsetV2 _ => .pitchOffsetV2
   | .pitchCurveV2 _ => .pitchCurveV2
   | .phonemeDurationV2 _ => .phonemeDurationV2
   | .modelOutputV1 _ _ => .modelOutputV1

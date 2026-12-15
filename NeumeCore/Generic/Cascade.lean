@@ -11,14 +11,17 @@ structure Cascade (Packet Error : Type) where
   recover : Packet → Error → Packet
   finish : Packet → Packet
 
-def runCascade {P E : Type} (c : Cascade P E) : Except E P :=
-  match c.first () with
+def Cascade.complete {Packet Error : Type} (policy : Cascade Packet Error)
+    (upstream : Except Error Packet) : Except Error Packet :=
+  match upstream with
   | .error err => .error err
-  | .ok packet =>
-      let prepared := c.prepare packet
-      let next := match c.second prepared with
-        | .ok result => c.accept prepared result
-        | .error err => c.recover prepared err
-      .ok (c.finish next)
+  | .ok prepared =>
+      let next := match policy.second prepared with
+        | .ok result => policy.accept prepared result
+        | .error err => policy.recover prepared err
+      .ok (policy.finish next)
+
+def runCascade {P E : Type} (c : Cascade P E) : Except E P :=
+  c.complete ((c.first ()).map c.prepare)
 
 end NeumeCore.Generic

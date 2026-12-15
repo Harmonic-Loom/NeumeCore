@@ -1,3 +1,4 @@
+import NeumeCore.Checks.Support
 import NeumeCore.Editing.ResolveLaws
 
 /-!
@@ -18,6 +19,8 @@ set_option autoImplicit false
 
 namespace NeumeCore.ResolveChecks
 
+open NeumeCore.CheckSupport
+
 open NeumeCore
 open NeumeCore.Resolve
 
@@ -37,17 +40,6 @@ private def digestFn (base : TestBase) : String := s!"sha:{base}"
 
 private def mkVocalTrack (tid : TrackId) : TestTrack :=
   { id := tid, kind := .vocal, metadata := (), extras := () }
-
-private def check {α : Type} [Repr α] [DecidableEq α]
-    (name : String) (actual expected : α) : IO Unit := do
-  if actual = expected then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
-
-private def unwrapOk {ε α : Type} [Repr ε] (label : String) : Except ε α → IO α
-  | .ok v => pure v
-  | .error e => throw (IO.Error.userError s!"{label}: unexpected error {repr e}")
 
 /-- 静态歌词 channel：投影音符内容为底料，写入单端口 `(:synth, :lyric)`。 -/
 private def lyricChannel : TestChannel :=

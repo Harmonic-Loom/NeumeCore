@@ -1,3 +1,4 @@
+import NeumeCore.Checks.Support
 import NeumeCore.SVS.WindowingLaws
 
 /-!
@@ -11,16 +12,11 @@ set_option autoImplicit false
 
 namespace NeumeCore.WindowingChecks
 
+open NeumeCore.CheckSupport
+
 open NeumeCore
 open NeumeCore.Windowing
 open NeumeCore.Replay
-
-private def check {α : Type} [Repr α] [DecidableEq α]
-    (name : String) (actual expected : α) : IO Unit := do
-  if actual = expected then
-    IO.println s!"✓ {name}"
-  else
-    throw (IO.Error.userError s!"{name}\nexpected: {repr expected}\nactual:   {repr actual}")
 
 private def note (id : ElemId) (startTick endTick : Nat) : NoteSpan :=
   { id := id, startTick := startTick, endTick := endTick }
