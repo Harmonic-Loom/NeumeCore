@@ -88,7 +88,7 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **88 个 `.lean` 文件**，包含 **492 条公开定理**（含私有辅助引理共 **680 条**）。
+当前共 **87 个 `.lean` 文件**，包含 **489 条公开定理**（含私有辅助引理共 **676 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
@@ -115,7 +115,7 @@ lake exe neume_core
 - `Instances/BodyModel`：无音符的离散资源约束主体，两种内部表示精化同一协议；这是抽象检验实例，
   不是生理或声学模型。
 - `Generic/CheckPipeline`、`Repatch`、`Cascade`：现有检查、批量重签和两阶段输出的公共编排；
-  `Instances/*Compatibility` 冻结旧定义并证明新入口行为一致。`Generic/HistoryLaws` 提供
+  `Instances/OutputCompatibility` 冻结旧定义并证明新入口行为一致。`Generic/HistoryLaws` 提供
   可复用的单边提交/一步撤销定理，保留末端游标和历史容量前提。
 - `Generic/CascadeGraph`：将两阶段策略映射为 DAG，并证明与 Cascade 等价；
   现有输出入口实际使用图求值，时长/音高与恢复规则仍由 SVS 实例提供。

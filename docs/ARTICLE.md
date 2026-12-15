@@ -1,6 +1,6 @@
 # 从编辑器语义到可执行数学：Neume 内核形式化笔记
 
-> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存）的可执行实现与机器检查证明（88 个 `.lean` 文件、492 条公开定理 / 含私有引理 680 条、538 项可执行检查，0 `sorry`，零外部依赖）。
+> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存）的可执行实现与机器检查证明（87 个 `.lean` 文件、489 条公开定理 / 含私有引理 676 条、538 项可执行检查，0 `sorry`，零外部依赖）。
 
 ## 摘要
 

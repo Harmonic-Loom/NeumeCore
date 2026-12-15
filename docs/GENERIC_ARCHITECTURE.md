@@ -136,12 +136,12 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 ### 第二阶段：已接入真实入口
 
 - `Generic/CheckPipeline` 抽出一项明确的分阶段策略。`checkedProbeStages` 提供 SVS 回调，
-  原 `checkedProbe` 入口执行公共算法；`checkedProbe_eq_reference` 对全部输入证明其等于冻结的
-  旧定义。`checkedProbe_passed_iff_clean` 直接由公共成功条件推出，替代原来大段逐分支证明。
+  `checkedProbe` 直接复用公共算法，静态否决和降低失败的证明直接引用公共契约。
+  `checkedProbe_passed_iff_clean` 直接由公共成功条件推出，替代原来大段逐分支证明。
 - 静态失败收集全部静态问题后阻断；解析失败保持原先的单问题返回；降低失败仍补充身份问题；
   降低成功才合并现场与身份问题。不能把这个分阶段策略误写成 Resolve 的全流程不短路契约。
 - `Generic/Repatch` 提供逐项尝试、完整报告与删除/挂载计划。现有 `planRepatch` 接入它，
-  `planRepatch_eq_reference` 证明与原 `planRepatchAux` 一致。全降级不产生编辑直接复用公共定理。
+  旧递归实现与迁移等价证明已退役。全降级不产生编辑直接复用公共定理。
   schema、重定向、世代和底料计算仍由 `planRepatchOne` 等领域回调负责。
 - `Generic/HistoryLaws` 将原 pin 专用的单边提交/一步撤销证明推广到任意满足重放契约的执行器。
   `runRepatch` 与 `replacePin` 复用它。必须保留 `cursor = seq` 和 `maxEdges ≥ 2` 前提：
@@ -150,7 +150,7 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
   `runPipeline_eq_reference` 证明现有入口的所有成功和失败分支保持。公共保留定理明确要求
   恢复与最终处理保持所观察的成果，不擅自假定任意模型阶段可独立保留。
 
-冻结参考定义位于 `Instances/*Compatibility.lean`，只供证明旧行为，执行入口不调用它们。
+冻结参考定义位于 `Instances/OutputCompatibility.lean`，只供证明旧行为，执行入口不调用它们。
 原有身份/可表达性/历史/输出检查全部继续覆盖新的实际执行路径，另增 11 项无 SVS 数据的编排检查。
 
 ### 第三阶段：输出级联接入 DAG
@@ -235,6 +235,6 @@ lake exe neume_core
 第四阶段新增 7 条公开定理和 7 项检查。
 第五阶段新增 18 条公开定理和 12 项检查。
 第六阶段新增通用内容寻址缓存 6 项检查。
-当前工程为 492 条公开定理，全部检查合计 538 项。
+当前工程为 489 条公开定理，全部检查合计 538 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

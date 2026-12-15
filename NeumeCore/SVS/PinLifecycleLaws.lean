@@ -1,7 +1,8 @@
 import NeumeCore.SVS.PinLifecycle
 import NeumeCore.SVS.PinLaws
 import NeumeCore.Generic.HistoryLaws
-import NeumeCore.Instances.PinLifecycleCompatibility
+import NeumeCore.Generic.CheckPipelineLaws
+import NeumeCore.Generic.RepatchLaws
 
 /-!
 # NeumeCore.PinLifecycleLaws
@@ -473,18 +474,24 @@ private def staticIssueOf (space : Space ElemId) (trackId : TrackId) (p : SvsPat
       channel := p.pinChannel?
       reason := .staticTransportFailed (.discarded "unaligned") }
 
-private theorem staticIssues_eq (space : Space ElemId) (trackId : TrackId) (patches : List SvsPatch) :
-    patches.filterMap (fun p =>
-      if p.alignedIn space then none
-      else some
-        ({ stage := .static
-           trackId := trackId
-           patchId := some p.pid
-           noteId := some p.noteId
-           channel := p.pinChannel?
-           reason := .staticTransportFailed (.discarded "unaligned") } : CheckIssue)) =
-      patches.filterMap (staticIssueOf space trackId) := by
-  rfl
+/-- 现有入口直接复用公共成功契约，不重证一份独立的控制流性质。 -/
+theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
+    (caps : RuntimeCapabilities) (trackId : TrackId) (notes : List PinNote)
+    (vb ph : Option String) (patches : List SvsPatch) (legacyChecked : LoweredPins)
+    (probe : ProbeInput) (pins : LoweredPins)
+    (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
+    (extras : SvsExtras := {}) :
+    let stages := checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras
+    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .passed pins ↔
+      stages.staticIssues () = [] ∧ ∃ resolved,
+        stages.resolve () = .ok resolved ∧ stages.lower resolved = .ok pins ∧
+        stages.modelIssues pins = [] ∧ stages.identityIssues () = [] := by
+  dsimp only
+  rw [← Generic.pipeline_passed_iff]
+  unfold checkedProbe
+  cases Generic.runCheckPipeline
+    (checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras) <;>
+    simp [Generic.PipelineOutcome.fold]
 
 theorem checkedProbe_static_vetoes_before_lowering
     (digest : PinBase → String) (caps : RuntimeCapabilities)
@@ -510,29 +517,11 @@ theorem checkedProbe_static_vetoes_before_lowering
   have hmemStatic : target ∈ patches.filterMap (staticIssueOf space trackId) := by
     rw [List.mem_filterMap]
     exact ⟨bad, hmem, by simp [staticIssueOf, target, hunaligned]⟩
-  have hnonempty : !(patches.filterMap (staticIssueOf space trackId)).isEmpty = true := by
-    cases hfm : patches.filterMap (staticIssueOf space trackId) with
-    | nil => rw [hfm] at hmemStatic; cases hmemStatic
-    | cons _ _ => rfl
-  have hstatic_eq :
-      patches.filterMap (fun p =>
-        if p.alignedIn space then none
-        else some
-          ({ stage := .static
-             trackId := trackId
-             patchId := some p.pid
-             noteId := some p.noteId
-             channel := p.pinChannel?
-             reason := .staticTransportFailed (.discarded "unaligned") } : CheckIssue)) =
-        patches.filterMap (staticIssueOf space trackId) := rfl
   refine ⟨patches.filterMap (staticIssueOf space trackId), ?_, hmemStatic⟩
-  rw [checkedProbe_eq_reference digest caps trackId notes vb ph patches legacyChecked probe space extras]
-  unfold checkedProbeReference
-  dsimp only
-  rw [hstatic_eq]
-  cases hfm : patches.filterMap (staticIssueOf space trackId) with
-  | nil => rw [hfm] at hmemStatic; cases hmemStatic
-  | cons hd tl => simp
+  unfold checkedProbe
+  rw [Generic.pipeline_static_veto]
+  · rfl
+  · exact List.ne_nil_of_mem hmemStatic
 
 theorem checkedProbe_lowering_failure_includes_identity_conflicts
     (digest : PinBase → String) (caps : RuntimeCapabilities)
@@ -550,27 +539,9 @@ theorem checkedProbe_lowering_failure_includes_identity_conflicts
     rw [List.filterMap_eq_nil_iff]
     intro p hp
     simp [staticIssueOf, hstatic p hp]
-  rw [checkedProbe_eq_reference digest caps trackId notes vb ph patches legacyChecked probe space extras]
-  unfold checkedProbeReference
-  change
-    (if !(patches.filterMap (staticIssueOf space trackId)).isEmpty then
-      CheckOutcome.failed (patches.filterMap (staticIssueOf space trackId))
-    else
-      match resolvePins trackId patches extras with
-      | .error issue => .failed [issue]
-      | .ok resolved =>
-          match loweredPins caps notes resolved legacyChecked with
-          | .error err =>
-              let pinIssue : CheckIssue := { stage := .pin, trackId := trackId, reason := err }
-              .failed (pinIssue :: adjudicate digest trackId notes vb ph patches extras)
-          | .ok pins =>
-              let modelIssues : List CheckIssue :=
-                probe.modelErrors.map fun msg =>
-                  { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
-              let idIssues := adjudicate digest trackId notes vb ph patches extras
-              let all := modelIssues ++ idIssues
-              if all.isEmpty then .passed pins else .failed all) = _
-  simp [hempty, hres, hlow]
+  unfold checkedProbe
+  rw [Generic.pipeline_lower_failure_collects_identity _ resolved pinErr hempty hres hlow]
+  rfl
 
 theorem checkedProbe_passed_iff_clean
     (digest : PinBase → String) (caps : RuntimeCapabilities)

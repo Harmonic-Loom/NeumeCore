@@ -60,7 +60,7 @@
 | Generic/Cascade、CascadeGraph | 参照与两阶段适配：上游成功可保留 | 输出仍用图适配；先证明替代实现保留失败结果再退役 |
 | Generic/ContentCache | 策略：键、稳定化、脱水与恢复 | 按 `cachedRun_eq_fresh` 的前提评估替换 |
 | Instances/ScoreAdapter、BodyModel、ComputationExamples | 实例：乐谱身份、离散资源和计算传播 | 交叉验证公共接口，不把资源模型当生理定律 |
-| Instances/PinLifecycleCompatibility、OutputCompatibility | 参照：规划、输出编排与旧实现等价 | `planRepatchAux` 可移往参照层；先核对外部调用 |
+| Instances/OutputCompatibility | 参照：输出编排与旧实现等价 | 保留独立输出规格；Pin 编排参照已退役 |
 | Checks/、根目录 Main | 场景验收，不是对所有输入的证明 | 合并重复的 `DecidableEq Except` 测试设施，保留场景名 |
 
 ## 4. 第一轮修复前的组合缺口

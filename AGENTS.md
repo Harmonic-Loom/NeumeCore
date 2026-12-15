@@ -19,7 +19,7 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 ## 1. 30 秒建立信任
 
 ```bash
-lake build            # 266 jobs，0 warning
+lake build            # 263 jobs，0 warning
 lake exe neume_core   # All 538 NeumeCore checks passed
 ```
 
