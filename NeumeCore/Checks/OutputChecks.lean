@@ -296,6 +296,18 @@ def run : IO Unit := do
     (true, false, ["n2"], ["n1", "n3"])
 
   let anchored := { pitchPinN1 with feature := some (pitchProjN1.base, 1/2) }
+  let incompatible := { anchored with payload := .duration [18, 30] }
+  let .ok matched := evaluateOutputAnchor testDigest .pitch anchored pitchProjN1
+    | throw (IO.userError "anchor unavailable")
+  let .ok sameAnchor := evaluateOutputAnchor testDigest .pitch incompatible pitchProjN1
+    | throw (IO.userError "payload affected anchor resolution")
+  let intentSeparated := match matched, sameAnchor,
+      checkPinOutput testDigest .pitch incompatible pitchProjN1,
+      checkPinOutput testDigest .pitch { incompatible with baseDigest := "stale" } pitchProjN1 with
+    | .matched .., .matched .., .error .baseChanged, _ => false
+    | .matched .., .matched .., .error _, .error .baseChanged => true
+    | _, _, _, _ => false
+  check "D05aj payload rejection is separate from anchor identity and follows support checks" intentSeparated true
   let regenerated := { pitchPacket with values := PacketValues.pitch (List.replicate 16 (121/2 : Coord)) }
   let render := fun packet pin => merge testDigest packet [("n1", pin)]
   let accepted := render regenerated anchored
@@ -392,6 +404,6 @@ def run : IO Unit := do
   check "D05ah restored negative tolerance fails capture validation" (invalid (pitchProjN1.base, -1)) true
   check "D05ai malformed reference extent fails before digest comparison"
     (invalid ({ pitchProjN1.base with endFrame := pitchProjN1.base.endFrame + 1 }, 0)) true
-  IO.println "All 35 NeumeCore Output checks passed."
+  IO.println "All 36 NeumeCore Output checks passed."
 
 end NeumeCore.OutputChecks

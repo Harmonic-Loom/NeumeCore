@@ -137,4 +137,4 @@ def main : IO Unit := do
   NeumeCore.RuntimeSpecChecks.run
   NeumeCore.GesturesChecks.run
   NeumeCore.GenericChecks.run
-  IO.println "All 667 NeumeCore checks passed."
+  IO.println "All 675 NeumeCore checks passed."

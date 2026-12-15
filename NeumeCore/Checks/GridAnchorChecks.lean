@@ -1,4 +1,5 @@
 import NeumeCore.Checks.Support
+import NeumeCore.Generic.Intervention
 import NeumeCore.Instances.GridAnchor
 import NeumeCore.Editing.History
 
@@ -57,6 +58,7 @@ private inductive GridCommand where
   deriving Repr, DecidableEq
 
 private structure GridState where
+  intent : Option GridIntent := none
   grid : Grid := []
   anchor : Option (Generic.Anchor.Description GridCapture) := none
   generation : Nat := 0
@@ -146,14 +148,23 @@ def run : IO Unit := do
   let uniqueShiftContext : GridContext :=
     { grid := uniformGrid, alignments := some [shiftRight] }
   let uniqueShift := GridAnchor.evaluate uniformDescription uniqueShiftContext
+  let .ok shifted := uniqueShift | throw (IO.userError "missing shift evidence")
+  let locate := fun original current : Cell => (original, current)
   check "G2D06 unique evidenced translation returns the mapped position"
     (uniqueShift ==?
-      .ok (.matched (2, 2) (2, 3) uniformCapture.reference uniformCapture.reference))
+      .ok (.matched (2, 2) (2, 3) uniformCapture.reference uniformCapture.reference) &&
+      Generic.Intervention.onMatch shifted locate ==? .ok ((2, 2), (2, 3)) &&
+      Generic.Intervention.realize shifted (7 : Nat) (fun _ current delta => .ok (current, delta)) ==?
+        .ok ((2, 3), 7))
   let ambiguousContext : GridContext :=
     { grid := uniformGrid, alignments := some [shiftRight, shiftDown] }
+  let .ok ambiguous := GridAnchor.evaluate uniformDescription ambiguousContext
+    | throw (IO.userError "missing ambiguity evidence")
   check "G2D07 two equivalent successful candidates are ambiguous, not list-order selected"
-    (GridAnchor.evaluate uniformDescription ambiguousContext ==?
-      .ok (.ambiguous (2, 3) (3, 2) []))
+    (ambiguous ==? .ambiguous (2, 3) (3, 2) [] &&
+      Generic.Intervention.onMatch ambiguous locate ==? .error ambiguous &&
+      Generic.Intervention.realize ambiguous (7 : Nat) (fun _ current delta => .ok (current, delta)) ==?
+        .error ambiguous)
   check "G2D08 missing per-render alignment evidence is distinct from resolver failure"
     (GridAnchor.evaluate uniformDescription { grid := uniformGrid, alignments := none } ==?
       .error .alignmentUnavailable)
@@ -245,5 +256,40 @@ def run : IO Unit := do
   check "G2D18 undo/redo of the generated state revisits the same anchor evidence"
     (redone.present.anchor ==? h2.present.anchor &&
      stateEvaluation redone.present ==? stateEvaluation h2.present)
+
+  let edit : GridIntent := ⟨1, 1, 3⟩
+  let applySingle := fun value => GridAnchor.renderDelta toleranceDescription edit (withIdentity [[value]])
+  check "G2D19 delta uses regenerated values, not the captured reference"
+    (applySingle 11 ==? .ok [[14]] && applySingle 10 ==? .ok [[13]])
+  check "G2D20 change blocks the edit until the original support returns"
+    (applySingle 12 ==? .error (.blocked (.changed (0, 0) [[10]] [[12]])) && applySingle 10 ==? .ok [[13]])
+  let zeros : Grid := List.replicate 4 (List.replicate 5 0)
+  let rect : Rect := ⟨1, 1, 2, 2⟩
+  let some square := GridAnchor.capture zeros rect 0 0 | throw (IO.userError "square")
+  let stored := GridAnchor.saved square
+  let delta : GridIntent := ⟨2, 2, 4⟩
+  let moved : GridContext := ⟨zeros, some [shiftRight]⟩
+  check "G2D21 only the translated rectangle receives the delta"
+    (GridAnchor.renderDelta stored delta moved ==? .ok
+      [[0,0,0,0,0], [0,0,4,4,0], [0,0,4,4,0], [0,0,0,0,0]])
+  check "G2D22 incompatible intent rejects at the transported cell"
+    (GridAnchor.renderDelta stored { edit with width := 3 } moved ==?
+      .error (.blocked (.rejected (1,2) (.shapeMismatch 2 2 1 3))))
+  check "G2D23 ambiguity blocks both candidates before interpretation"
+    (GridAnchor.renderDelta stored edit ⟨zeros, some [shiftRight, shiftDown]⟩ ==?
+      .error (.blocked (.ambiguous (1,2) (2,1) [])))
+  let before : GridState := { grid := zeros, anchor := some stored, intent := some delta }
+  let rebound ← okOr "rebind" <| History.run gridExec (History.new before 10 4)
+    (.capture { rect with col := 2 } 0 0) none (some "rebind")
+  let previous ← okOr "undo rebind" <| History.undo gridExec rebound
+  let again ← okOr "redo rebind" <| History.redo gridExec previous
+  let renderState := fun (state : GridState) => do
+    let anchor ← state.anchor
+    let intent ← state.intent
+    (GridAnchor.renderDelta anchor intent (stateContext state)).toOption
+  check "G2D24 explicit rebind is one undoable edge and retains the intent"
+    (rebound.seq == 1 && rebound.present.intent ==? some delta && previous.present ==? before &&
+      again.present ==? rebound.present && renderState again.present ==? (GridAnchor.renderDelta stored delta moved).toOption &&
+      renderState previous.present ==? some [[0,0,0,0,0], [0,4,4,0,0], [0,4,4,0,0], [0,0,0,0,0]])
 
 end NeumeCore.Instances.GridAnchorChecks

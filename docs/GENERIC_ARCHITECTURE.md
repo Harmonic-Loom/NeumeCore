@@ -36,7 +36,7 @@ Instances/GridAnchor.lean             二维有理数特征通道盲测实例（
                   ↑
 Checks/GenericChecks.lean             61 项可执行场景
 Checks/AnchorChecks.lean              25 项闭包、解析错误、历史持久化与组合场景
-Checks/GridAnchorChecks.lean          18 项二维通道端到端场景
+Checks/GridAnchorChecks.lean          24 项二维通道端到端场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是
@@ -272,8 +272,20 @@ lake exe neume_core
 SVS 的解释器 key 由载荷的底料 schema 唯一确定，`anchorVersion` 随 patch 进入历史。恢复不升级版本；同一 key/version 必须恰好注册一次。宿主仍需保证摘要算法与外部资源身份可重现。
 
 第五轮新增 11 条公开定理（含 `inspectSupport_eq_structural`、`deriveBase_congr` 与 Anchor 组合/门禁
-定律）以及 43 项检查（`AnchorChecks` 25 项、`GridAnchorChecks` 18 项）。
+定律）以及 49 项检查（`AnchorChecks` 25 项、`GridAnchorChecks` 24 项）。
 
-当前工程为 507 条公开定理，全部检查合计 667 项。
+第六轮 6A：`Generic.Intervention.onMatch` 只在匹配时把原位置和当前位置交给领域函数，否则原样返回证据。普通 SVS Pin 要求原位，输出检查保留拒绝原因；二维检查验证平移与歧义。此步骤不重挂，也不写历史。
+
+6B：`Generic.Intervention.realize` 只在锚匹配后解释意图，拒绝时保留当前位置和领域原因。SVS 输出锚不读取修改载荷；写入和渲染共用 `admitOutput` 校验载荷，实际写值仍由 SVS 执行。
+
+普通 Pin 通过 `onMatch` 只检查原位匹配，不在身份裁决时解释载荷。`lowerIntent` 根据当前音符、成员关系和用户载荷生成执行数据，不读取 Patch 身份和摘要。`lowerOne` 负责描述符检查和模型输出封装。批量 probe 仍独立收集身份冲突与 lowering 错误，不把临时投影写回历史。
+
+6C：重挂和显式替换共享 `signReplacement`，但仅重挂允许逐项降级。移植的 `Prepared` 保存目标补丁和来源，不提前构造命令；单项移植就是单元素批次。`prepareMany` 在同一快照上检查所有选择，成功后才经 `edit` 提交一条历史边并记录来源。取消或任一项失败均不提交。
+
+6D：二维实例通过 `renderDelta` 在本次生成网格的唯一匹配矩形上叠加增量。尺寸不兼容时 `shapeMismatch` 保留选区和意图各自的高、宽，歧义时保留候选。显式重挂使用现有历史命令，不把渲染结果写回捕获。
+
+6E：`realize_blocked` 保证未匹配时原样返回证据；匹配后由 `realize_success` 和 `realize_rejected` 分别约束成功结果与拒绝位置、原因。自动求值不产生历史命令；显式重挂仍由领域准备并提交。
+
+当前工程为 512 条公开定理，全部检查合计 675 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

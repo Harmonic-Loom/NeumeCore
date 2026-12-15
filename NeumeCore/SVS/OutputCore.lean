@@ -1,4 +1,5 @@
 import NeumeCore.Generic.PinBinding
+import NeumeCore.Generic.Intervention
 import NeumeCore.Generic.Anchor
 import NeumeCore.Temporal.Warp
 import NeumeCore.SVS.Pin
@@ -395,19 +396,24 @@ def acceptsFrames (reference observed : OutputBase) (tolerance : Coord)
         decide (left ≤ right + tolerance ∧ right ≤ left + tolerance)
   | _, _ => false
 
-def inspectOutput (channel : OutputChannel) (payload : OutputPayload) (proj : OutputProjection)
+def inspectOutput (channel : OutputChannel)
     (expected observed : String) (accepts : String → String → Bool := Generic.PinBinding.exactSupport) :
     Generic.PinBinding.Evidence OutputChannel String OutputConflictReason :=
   Generic.PinBinding.inspectAligned channel channel expected observed accepts
-    (fun _ => validate channel payload proj)
+    (fun _ => .ok ())
+
+def admitOutput (evidence : Generic.PinBinding.Evidence OutputChannel String OutputConflictReason)
+    (payload : OutputPayload) (proj : OutputProjection) :
+    Except OutputConflictReason Unit :=
+  match Generic.Intervention.realize evidence payload (fun _ current intent => validate current intent proj) with
+  | .ok result => .ok result
+  | .error (.rejected _ reason) => .error reason
+  | .error _ => .error .baseChanged
 
 def checkOutput (channel : OutputChannel) (payload : OutputPayload) (proj : OutputProjection)
     (expected observed : String) (accepts : String → String → Bool := Generic.PinBinding.exactSupport) :
     Except OutputConflictReason Unit :=
-  match inspectOutput channel payload proj expected observed accepts with
-  | .matched .. => .ok ()
-  | .rejected _ reason => .error reason
-  | _ => .error .baseChanged
+  admitOutput (inspectOutput channel expected observed accepts) payload proj
 
 def outputAnchorKey : String := "svs.modelOutputBaseV1"
 
@@ -419,7 +425,6 @@ structure OutputAnchorCapture where
 structure OutputAnchorContext where
   packetChannel : OutputChannel
   pinChannel : OutputChannel
-  payload : OutputPayload
   projection : OutputProjection
   warp : Warp
 
@@ -447,9 +452,7 @@ def modelOutputInterpreter (digest : OutputBase → String) :
           context.packetChannel == .pitch &&
           digest reference == expected &&
           acceptsFrames reference context.projection.base tolerance context.warp
-    Generic.PinBinding.inspectAligned context.packetChannel context.packetChannel
-      capture.expected (digest context.projection.base) accepts
-      (fun _ => validate context.packetChannel context.payload context.projection)
+    inspectOutput context.packetChannel capture.expected (digest context.projection.base) accepts
 
 def outputAnchorRegistry (digest : OutputBase → String) :
     List (Generic.Anchor.Interpreter OutputAnchorCapture OutputAnchorContext OutputAnchorEvidence) :=
@@ -467,7 +470,6 @@ def evaluateOutputAnchor (digest : OutputBase → String) (channel : OutputChann
   return closure.run
     { packetChannel := channel
       pinChannel := pin.channel
-      payload := pin.payload
       projection := proj
       warp := warp }
 
@@ -476,11 +478,7 @@ def checkPinOutput (digest : OutputBase → String) (channel : OutputChannel)
     Except OutputConflictReason Unit :=
   match evaluateOutputAnchor digest channel pin proj warp with
   | .error reason => .error (.anchorResolutionFailed reason)
-  | .ok evidence =>
-      match evidence with
-      | .matched .. => .ok ()
-      | .rejected _ reason => .error reason
-      | _ => .error .baseChanged
+  | .ok evidence => admitOutput evidence pin.payload proj
 
 def mergeLoop (context : RenderContext) (digest : OutputBase → String) (upstreamClean : Bool)
     (projs : ProjectionTable) (acc : OutputPacket) :

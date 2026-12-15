@@ -328,9 +328,11 @@ def run : IO Unit := do
   let mounted := EditPatch.mkSvs "dur" "vocal" "n1b" .duration oldCoDigest driftedDurPayload live.space.version
   let render := fun dictionary => projectPatch testDigest { live with patches := [mounted] }
     none (some dictionary) npTwo slower (fun _ => some 528) "dur"
-  check "PL34 frame projection respects correspondence support before applying duration"
-    ((render "ph/1").toOption, (match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false))
-    (some [.duration ⟨"n1", 1, 0⟩ 60 20], true)
+  let initial := (render "ph/1").toOption
+  let blocked := match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false
+  check "PL34 restoring correspondence reprojects the same duration intent without rebinding"
+    (initial, blocked, (render "ph/1").toOption)
+    (some [.duration ⟨"n1", 1, 0⟩ 60 20], true, initial)
   IO.println "All 33 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

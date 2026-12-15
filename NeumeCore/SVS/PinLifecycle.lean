@@ -405,6 +405,35 @@ def lowerDurationV2Values (noteId : ElemId) (membership : Membership) :
       else
         .error (.segmentRefMismatch noteId v.segment)
 
+def lowerIntent (notes : List PinNote) (memberships : List Membership) (noteId : ElemId)
+    (intent : PinPayload) : Except LifecycleError LoweredPayload :=
+  match intent with
+  | .modelOutputV1 .. => .error .outputExtractionRequired
+  | .scorePitchV2 values =>
+      match findNote notes noteId with
+      | none => .error (.unknownNote noteId)
+      | some note => .ok (.pitchPoints (lowerPitchV2 note.startTick values))
+  | .pitchOffsetV2 values =>
+      match findNote notes noteId with
+      | none => .error (.unknownNote noteId)
+      | some note => .ok (.pitchOffsets (lowerPitchV2 note.startTick values))
+  | .pitchCurveV2 points =>
+      match findNote notes noteId with
+      | none => .error (.unknownNote noteId)
+      | some note =>
+          .ok (.pitchCurve (points.map fun pt =>
+            { tick := (note.startTick : Int) + pt.offsetTick
+              value := pt.value
+              handleLeft := pt.handleLeft
+              handleRight := pt.handleRight }))
+  | .phonemeDurationV2 values =>
+      match findMembership memberships noteId with
+      | none => .error (.unknownNote noteId)
+      | some membership =>
+          match lowerDurationV2Values noteId membership values with
+          | .ok entries => .ok (.phonemeDuration entries)
+          | .error err => .error err
+
 /-- 单个 `ResolvedPin` 的纯 lowering（不裁剪越界 offset，也不做 probe 序列长度校验）。 -/
 def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : ResolvedPin) :
     Except LifecycleError LoweredPayload :=
@@ -414,30 +443,7 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
     match pin.payload with
     | .modelOutputV1 channel payload feature =>
         .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature, pin.anchorVersion⟩)
-    | .scorePitchV2 values =>
-        match findNote notes pin.noteId with
-        | none => .error (.unknownNote pin.noteId)
-        | some note => .ok (.pitchPoints (lowerPitchV2 note.startTick values))
-    | .pitchOffsetV2 values =>
-        match findNote notes pin.noteId with
-        | none => .error (.unknownNote pin.noteId)
-        | some note => .ok (.pitchOffsets (lowerPitchV2 note.startTick values))
-    | .pitchCurveV2 points =>
-        match findNote notes pin.noteId with
-        | none => .error (.unknownNote pin.noteId)
-        | some note =>
-            .ok (.pitchCurve (points.map fun pt =>
-              { tick := (note.startTick : Int) + pt.offsetTick
-                value := pt.value
-                handleLeft := pt.handleLeft
-                handleRight := pt.handleRight }))
-    | .phonemeDurationV2 values =>
-        match findMembership memberships pin.noteId with
-        | none => .error (.unknownNote pin.noteId)
-        | some membership =>
-            match lowerDurationV2Values pin.noteId membership values with
-            | .ok entries => .ok (.phonemeDuration entries)
-            | .error err => .error err
+    | intent => lowerIntent notes memberships pin.noteId intent
 
 def putChannelPin (acc : LoweredPins) (channel : PinChannel) (noteId : ElemId)
     (payload : LoweredPayload) : Except LifecycleError LoweredPins :=
@@ -565,7 +571,10 @@ def adjudicateOne (digest : PinBase → String) (trackId : TrackId) (notes : Lis
   else match inspectSupport digest trackId notes voicebankDigest phonologyDigest patch with
     | .error (.unknownNote _) => issue .identityUnavailable
     | .error reason => issue reason
-    | .ok evidence => if evidence.decision == .accepted then none else issue .baseChanged
+    | .ok evidence =>
+      match Generic.Intervention.onMatch evidence (fun original current => decide (current = original)) with
+      | .ok true => none
+      | _ => issue .baseChanged
 
 def projectPatch {Ph : Type} (digest : PinBase → String) (track : SvsTrack)
     (voicebank phonology : Option String) (probe : NotePhonemes Ph) (warp : Warp)
@@ -724,6 +733,14 @@ def fetchAlivePatches (patches : List SvsPatch) :
           | .ok tail => .ok (patch :: tail)
           | .error err => .error err
 
+def signReplacement (digest : PinBase → String) (freshBase : PinBase) (patch : SvsPatch)
+    (fresh : PatchId) (intent : PinPayload) : SvsPatch :=
+  { patch with
+    id := some fresh
+    baseDigest := digest freshBase
+    anchorVersion := supportAnchorVersion
+    payload := intent }
+
 def planRepatchOne {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
     (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
     (notePhonemes : NotePhonemes Ph) (patch : SvsPatch) (newPatchId : String)
@@ -746,13 +763,7 @@ def planRepatchOne {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
                 match deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId desc with
                 | .error err => .error err
                 | .ok freshBase =>
-                    let replacement : SvsPatch :=
-                      { patch with
-                        id := some newPatchId
-                        baseDigest := digest freshBase
-                        anchorVersion := supportAnchorVersion
-                        payload := effectivePayload }
-                    .ok (replacement, redirected)
+                    .ok (signReplacement digest freshBase patch newPatchId effectivePayload, redirected)
 
 /-- 批量重挂计划（对照 `Editor.plan_repatch/6`）。 -/
 def repatchPolicy {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
@@ -840,12 +851,7 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
                               oldPatch.noteId newDesc with
                           | .error err => .error err
                           | .ok freshBase =>
-                              let replacement : SvsPatch :=
-                                { oldPatch with
-                                  id := some newPatchId
-                                  baseDigest := digest freshBase
-                                  anchorVersion := supportAnchorVersion
-                                  payload := newPayload }
+                              let replacement := signReplacement digest freshBase oldPatch newPatchId newPayload
                               let cmd : SvsCommand :=
                                 .repatchPatches [(trackId, patchId, "replace_pin")] [replacement] "ReplacePin"
                               match History.run (Command.executeReplay defaultPatchIdMinter) h cmd pin

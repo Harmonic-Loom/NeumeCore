@@ -555,7 +555,7 @@ theorem outputPut_rejects_stale_digest (digest : OutputBase → String)
     (hstale : expectedDigest ≠ digest proj.base) :
     outputPut digest extracted patches newPatchId noteId channel payload expectedDigest =
       .error .outputContextChanged := by
-  simp [outputPut, hregion, putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
+  simp [outputPut, hregion, putProjection, checkOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, inspectOutput, Generic.PinBinding.inspectAligned,
     Generic.PinBinding.exactSupport, hstale]
 
 /-- 同槽存在任意 普通 在册 pin 时，`putProjection` 必返回 `ordinaryPinRequiresExplicitRemoval`
@@ -575,7 +575,7 @@ theorem putProjection_rejects_non_output_existing (digest : OutputBase → Strin
     rw [List.all_eq_false]
     refine ⟨ordinary, List.mem_filter.mpr ⟨hmem, hslot⟩, ?_⟩
     simp [isOutputSchema, hnonOut]
-  simp [putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
+  simp [putProjection, checkOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, Except.mapError, inspectOutput, Generic.PinBinding.inspectAligned,
     Generic.PinBinding.exactSupport, hvalid, hall]
 
 /-- `outputRepatch` 在目标区域可用但 `putProjection` 失败时降级报告 `.degraded`，
@@ -622,7 +622,7 @@ theorem stale_feature_rejected (digest : OutputBase → String) (channel : Outpu
     (valid : validateOutputCapture ⟨pin.baseDigest, some (reference, tolerance)⟩ = .ok ())
     (stale : (digest reference == pin.baseDigest) = false) (warp : Warp) :
     checkPinOutput digest channel pin proj warp = .error .baseChanged := by
-  simp [checkPinOutput, evaluateOutputAnchor, anchored, supported, valid, stale, Generic.Anchor.bind,
+  simp [checkPinOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, inspectOutput, evaluateOutputAnchor, anchored, supported, valid, stale, Generic.Anchor.bind,
     Generic.Anchor.resolve, outputAnchorRegistry, modelOutputInterpreter,
     outputAnchorKey, outputAnchorVersion, Generic.PinBinding.inspectAligned,
     bind, Except.bind, pure, Except.pure]

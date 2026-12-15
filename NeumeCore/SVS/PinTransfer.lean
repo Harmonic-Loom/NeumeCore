@@ -105,7 +105,6 @@ inductive Error where
   | missingObservation (node : NodeId)
   | incomparable
   | emptySelection
-  | invalidPlan
   deriving Repr, DecidableEq
 
 def replay : SvsWorkspace → SvsCommand → Except WorkspaceError (SvsWorkspace × SvsCommand) :=
@@ -302,7 +301,7 @@ def compose {Value : Type} (mode : Mode) (source target : List Value)
     return (target ++ additions).mergeSort (fun left right => key left ≤ key right)
 
 structure Prepared where
-  command : SvsCommand
+  replacement : SvsPatch
   source : Address
   previous : Option Address
 
@@ -343,8 +342,7 @@ private def prepareReplacement (digest : PinBase → String) (tag : Tag) (reques
   let replacement := EditPatch.mkSvs request.fresh track.id request.note channel
     (digest base) payload track.space.version
   if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
-  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
-  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
+  return ⟨replacement, tag.source, previous⟩
 
 private def durationPlan (digest : PinBase → String) (probe : Probe) (tag : Tag) (source : SvsTrack)
     (patch : SvsPatch) (workspace : SvsWorkspace) (request : Request) : Except Error Prepared := do
@@ -385,15 +383,6 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   let merged ← compose request.mode segment.points prior Prod.fst Prod.snd
   validate note merged
   prepareReplacement digest tag request track previous none channel (segment.kind.encode merged)
-
-def transplant (digest : PinBase → String) (session : Session) (request : Request)
-    (probe : Probe := fun _ _ _ => none) :
-    Except Error Session := do
-  let plan ← prepare digest session request probe
-  let next ← (History.run replay session.history plan.command (some request.cursor)
-    (some "pin_transfer")).mapError Error.history
-  let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩
-  return { advance session next plan.command (some "pin_transfer") with origins := edge :: session.origins }
 
 structure Comparison (Value : Type) where
   before : Value
@@ -451,11 +440,12 @@ def prepareMany (digest : PinBase → String) (session : Session) (requests : Li
   let mut origins := []
   for request in requests do
     let plan ← prepare digest session request probe
-    let .repatchPatches removed [patch] _ := plan.command | throw .invalidPlan
+    let patch := plan.replacement
     let slot := (request.track, request.note, patch.pinChannel?)
     if slots.contains slot then throw .ambiguousTarget
     slots := slot :: slots
-    discards := removed ++ discards
+    if let some old := plan.previous then
+      discards := (old.track, old.patch, "pin_transfer") :: discards
     patches := patch :: patches
     origins := (plan, request) :: origins
   let command : SvsCommand := .repatchPatches discards.reverse patches.reverse "PinTransfer"
@@ -468,5 +458,9 @@ def transplantMany (digest : PinBase → String) (session : Session) (requests :
   let edges := origins.map fun (plan, request) =>
     Origin.mk plan.source ⟨next.history.cursor, request.track, request.fresh⟩ plan.previous request
   return { next with origins := edges ++ session.origins }
+
+def transplant (digest : PinBase → String) (session : Session) (request : Request)
+    (probe : Probe := fun _ _ _ => none) : Except Error Session :=
+  transplantMany digest session [request] probe
 
 end NeumeCore.PinTransfer

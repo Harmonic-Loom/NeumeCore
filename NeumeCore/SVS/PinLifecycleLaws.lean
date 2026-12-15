@@ -336,7 +336,7 @@ theorem lowerOne_scorePitchV2_preserves_length_no_clamping
           baseDigest := baseDigest
           payload := .scorePitchV2 values } =
       .ok (.pitchPoints (lowerPitchV2 note.startTick values)) := by
-  simp [lowerOne, PinPayload.schema, describe, hfound]
+  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hfound]
 
 theorem lowerOne_pitchCurveV2_shifts_offsets_keeps_handles
     (notes : List PinNote) (memberships : List Membership)
@@ -355,7 +355,7 @@ theorem lowerOne_pitchCurveV2_shifts_offsets_keeps_handles
           value := pt.value
           handleLeft := pt.handleLeft
           handleRight := pt.handleRight })) := by
-  simp [lowerOne, PinPayload.schema, describe, hfound]
+  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hfound]
 
 theorem lowerOne_durationV2_rejects_segment_mismatch
     (notes : List PinNote) (memberships : List Membership)
@@ -377,7 +377,7 @@ theorem lowerOne_durationV2_rejects_segment_mismatch
     rcases hmis with h1 | h2
     · simp [beq_false_of_ne h1]
     · simp [beq_false_of_ne h2]
-  simp [lowerOne, PinPayload.schema, describe, hmem, lowerDurationV2Values, hle, hmatch]
+  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hmem, lowerDurationV2Values, hle, hmatch]
 
 theorem lower_later_write_wins_non_output
     (notes : List PinNote) (pin1 pin2 : ResolvedPin) (l1 l2 : LoweredPayload)

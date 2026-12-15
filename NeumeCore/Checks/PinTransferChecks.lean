@@ -280,6 +280,11 @@ def run : IO Unit := do
       failed (citeFragment chained lostRef citation) (.pin (.unknownNote "absent")))
   let absoluteReq := { request with cursor := dual.cursor, fresh := "abs", mode := .replace }
   let offsetReq := { absoluteReq with tag := "bend", fresh := "rel" }
+  let single ← requireOk (transplant digest tagged absoluteReq)
+  let singleton ← requireOk (transplantMany digest tagged [absoluteReq])
+  check "PT71 single transfer agrees with a singleton batch on state and source"
+    (single.history.present == singleton.history.present && single.history.seq == tagged.history.seq + 1 &&
+      single.origins.map (·.request.tag) == singleton.origins.map (·.request.tag))
   let group ← requireOk (transplantMany digest tagged [absoluteReq, offsetReq])
   let groupTrack ← requireOk (Workspace.fetchTrack group.history.present "lead")
   check "PT67 two selected channels share one commit with separate sources"

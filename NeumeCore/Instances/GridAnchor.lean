@@ -1,4 +1,5 @@
 import NeumeCore.Generic.Anchor
+import NeumeCore.Generic.Intervention
 import NeumeCore.Generic.PinBinding
 import NeumeCore.Temporal.Coord
 
@@ -140,7 +141,11 @@ inductive GridError where
   | alignmentUnavailable
   deriving Repr, DecidableEq
 
-abbrev GridEvidence := Evidence Cell Grid Unit
+inductive GridRejection where
+  | shapeMismatch (expectedHeight expectedWidth actualHeight actualWidth : Nat)
+  deriving Repr, DecidableEq
+
+abbrev GridEvidence := Evidence Cell Grid GridRejection
 
 abbrev GridOutcome := Except GridError GridEvidence
 
@@ -243,5 +248,30 @@ def evaluate (description : Generic.Anchor.Description GridCapture) (context : G
 /-- 本实例声明的计算读取集合：原始生成网格和本次对齐证据；创作引用不是输入。 -/
 def readDependencies (description : Generic.Anchor.Description GridCapture) : List String :=
   [description.interpreter, s!"version:{description.version}", "generated-grid", "alignment-evidence"]
+
+structure GridIntent where
+  height : Nat
+  width : Nat
+  delta : Coord
+  deriving Repr, DecidableEq
+
+inductive InterventionError where
+  | anchor (reason : GridError)
+  | blocked (evidence : GridEvidence)
+  deriving Repr, DecidableEq
+
+def renderDelta (description : Generic.Anchor.Description GridCapture) (intent : GridIntent)
+    (context : GridContext) : Except InterventionError Grid := do
+  let evidence ← (evaluate description context).mapError InterventionError.anchor
+  let selection := description.capture.selection
+  let interpret := fun (_original current : Cell) (edit : GridIntent) =>
+    if edit.height != selection.height || edit.width != selection.width then
+      Except.error (GridRejection.shapeMismatch selection.height selection.width edit.height edit.width)
+    else
+      Except.ok (context.grid.zipIdx.map fun (row, index) =>
+        if index < current.1 || index ≥ current.1 + edit.height then row
+        else row.zipIdx.map fun (value, column) =>
+          if current.2 ≤ column && column < current.2 + edit.width then value + edit.delta else value)
+  (Generic.Intervention.realize evidence intent interpret).mapError InterventionError.blocked
 
 end NeumeCore.Instances.GridAnchor

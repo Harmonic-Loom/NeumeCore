@@ -69,7 +69,7 @@ theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
       (describe .scorePitchV2) (.scoreRegionV1 (deriveScoreRegionV1 trackId left))
       hver hch hdesc (Or.inl rfl) hbase
     simp [adjudicateOne, PinPayload.isModelOutput, hpay, hsem, hleg,
-      Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision,
+      Generic.PinBinding.inspectAligned, Generic.Intervention.onMatch,
       hdig, left, deriveScoreRegionV1]
   exact ⟨hexp, hadj⟩
 
@@ -160,7 +160,7 @@ theorem splitNote_correspondence_triggers_conflict
         (some phDigest)))
     hver hch hdesc (Or.inr rfl) hbase
   simp [adjudicateOne, hnotOut, hsem, hch, hleg, Generic.PinBinding.inspectAligned,
-    Generic.PinBinding.Evidence.decision, hbeq, issue]
+    Generic.Intervention.onMatch, hbeq, issue]
 
 -- ============================================================
 -- 2. MergeNotes：内容原样、原生 transport 重定签并报告
@@ -251,7 +251,7 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
     (.scoreRegionV1 (deriveScoreRegionV1 trackId intoNote))
     hver hch hdescOk (Or.inl hbaseSchema) hbase
   simp [adjudicateOne, hnotOut, hsem, hch, hleg, Generic.PinBinding.inspectAligned,
-    Generic.PinBinding.Evidence.decision, hbeq, issue]
+    Generic.Intervention.onMatch, hbeq, issue]
 
 /-- 合并后两条同通道 pin 都落到 `into`：若其中一条是 `modelOutputV1`，`Lower` 必须拒绝。 -/
 theorem mergeNotes_relocated_output_collision_triggers_ambiguous
