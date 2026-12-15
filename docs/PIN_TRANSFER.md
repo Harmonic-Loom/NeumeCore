@@ -1,6 +1,6 @@
-# 从旧分支移植点列或音素时长修改
+# 操作历史、创作引用与选择性移植
 
-## 第四轮审阅入口
+## 一、操作历史与重访
 
 `record_revisit`：在节点号新鲜且递增、已有父快照与提交前一致、提交检查点或已解析命令重放正确的前提下，新节点重访得到提交后的 `present`，旧归档里可物化的节点保持原值。中途接入后，未归档但仍在历史窗口内的兄弟分支由 `squash` 的边界快照保障；未归档且已离开窗口的祖先不在承诺范围内。
 
@@ -16,7 +16,7 @@
 
 PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源标签快照和当前目标调用 `Probe`。两侧必须提供相同的音素序列，仅长度相同不够。以各自词典校验已有摘要，按目标组重建引用并签名；时长保留 tick，按音素下标合并，容差内保留目标值。与点列共用一条历史边、来源记录和撤销路径。
 
-这是 ADR-001 的点列移植实验。入口为 `NeumeCore/SVS/PinTransfer.lean`，可执行样例为 `NeumeCore/Checks/PinTransferChecks.lean`。
+下列点列示例对应 ADR-001。源码见 [PinTransfer](../NeumeCore/SVS/PinTransfer.lean)，可执行场景见 [PinTransferChecks](../NeumeCore/Checks/PinTransferChecks.lean)。
 
 1. `remember` 通过 `History.stateAt` 读取指定节点，按轨道与 patch ID 检查原件。唯一名称、注释和不可变 Workspace 快照保存在 Session 中，不写编辑边。`locate` 可在原节点被 squash 后取回快照。已归档的操作在压缩后仍能补标签；从未进入归档且已丢失的节点不能恢复。
 2. `slice` 提取一整条有序、非空、单音符的 `scorePitchV2` 或 `pitchOffsetV2`。拒绝未知语义、未对齐锚和失效摘要。移植保留音符内相对 tick 和原有数值语义，不做 tempo 重采样、裁剪、音高移调或特征搜索。
@@ -30,11 +30,17 @@ PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源�
 
 `pitch` 表示绝对音高，`pitch_offset` 表示有符号偏移。两者可在同一音符上共存，移植、替换和合并只处理源通道。偏移量不与绝对值相加，参考曲线和单位由宿主约定。这里的 `merge` 仍是同坐标容差比较，不是叠加两次修正。
 
-## 重新生成与特征接受
+### 重新生成与特征接受
+
+## 二、观察差异与创作引用
 
 `compareStates` 在两份历史快照上运行同一个只读投影，`compareOperation` 取操作的真实父节点。`compareObservations` 接收宿主提供的片段观测，只对相同通道、相同严格递增 tick 序列计算后值减前值。缺少观测和不可比较分别报错；差异不代表因果。
 
-`citeFragment` 只要求被标注片段可重访，来源可省略或失联。`citationsAt` 返回原文和来源可用性；不建立计算边，也不自动复制数据。`transplantMany` 是另外的显式操作：对同一快照逐笔规划，拒绝空选择或重复目标槽位，统一提交一次 `repatchPatches`。每项独立指定来源标签、目标、替换或合并策略。整组一次撤销，任一项失败都不提交。
+`citeFragment` 只要求被标注片段可重访，来源可省略或失联。`citationsAt` 返回原文和来源可用性；不建立计算边，也不自动复制数据。
+
+## 三、选择性移植
+
+`transplantMany` 是另外的显式操作：对同一快照逐笔规划，拒绝空选择或重复目标槽位，统一提交一次 `repatchPatches`。每项独立指定来源标签、目标、替换或合并策略。整组一次撤销，任一项失败都不提交。
 
 `Fragment` 以轨道、音符集合和可选通道选择输出。`fragmentInputs` 合并其上游闭包，按图节点去重并保留来源状态；`operationImpact` 只从确认仍生效的操作出发，返回包含起点的下游潜在影响，不保证数值发生变化。空结果不证明未知输入无影响，须结合来源状态判断。标注、浏览和移植谱系都不增加计算边。
 
@@ -44,7 +50,7 @@ PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源�
 
 PT28–33 使用连续移植后归档的点列，以纯函数模拟 Seed 改变导致的数值漂移。`matchesFeature` 要求通道和相对 tick 序列相同；`.exact` 要求值相等，`.within` 逐点比较绝对差，包含边界。该判定不改写数据，不绕过 `slice` 的摘要检查，也不替用户选择合并方式。
 
-## 边界
+### 边界
 
 `Generic.upstream` 和 `Generic.downstream` 在已声明的生成 DAG 上查询包含自身的传递依赖，按拓扑顺序返回。它们与会话中的移植来源查询不同，不会自动从音符推断模型感受野、seed 或声学影响。图的提供和历史快照的实际渲染仍属于宿主。
 

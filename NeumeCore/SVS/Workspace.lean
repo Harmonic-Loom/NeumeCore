@@ -44,14 +44,6 @@ def ofString? : String → Option PinChannel
 
 end PinChannel
 
-/-- legacy `pitch_curve_v1` 控制点（绝对 tick + 相对 anchor handle）。 -/
-structure CurvePointV1 where
-  tick : Int
-  value : Coord
-  handleLeft : Option (Int × Coord) := none
-  handleRight : Option (Int × Coord) := none
-  deriving Repr, DecidableEq
-
 /-- v2 `pitch_curve_v2` 控制点（`note_tick` 相对偏移 + 相对 anchor handle）。 -/
 structure CurvePointV2 where
   offsetTick : Int
@@ -68,9 +60,6 @@ structure SegmentDuration where
 
 /-- 七种 payload schema 对应的纯值负载。 -/
 inductive PinPayload where
-  | pitchPointsV1 (points : List (Int × Coord))
-  | pitchCurveV1 (points : List CurvePointV1)
-  | phonemeDurationV1 (durations : List (Int × Int))
   | scorePitchV2 (values : List (Int × Coord))
   | pitchOffsetV2 (values : List (Int × Coord))
   | pitchCurveV2 (points : List CurvePointV2)
@@ -82,9 +71,6 @@ inductive PinPayload where
 namespace PinPayload
 
 def schema : PinPayload → PayloadSchema
-  | .pitchPointsV1 _ => .pitchPointsV1
-  | .pitchCurveV1 _ => .pitchCurveV1
-  | .phonemeDurationV1 _ => .phonemeDurationV1
   | .scorePitchV2 _ => .scorePitchV2
   | .pitchOffsetV2 _ => .pitchOffsetV2
   | .pitchCurveV2 _ => .pitchCurveV2

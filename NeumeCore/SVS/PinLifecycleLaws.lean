@@ -12,9 +12,9 @@ D4 Pin 生命周期编排的机器验证定理（对应 `NeumeCore.PinLifecycle`
 2. `ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1`、`mountBase` schema 校验；
 3. `expressible` 界内充要条件、`pitchCurveV2` 忽略 handle、`phonemeDurationV2` ref 与界内检查；
 4. `expressibleOrRedirect` 优先保留已可表达负载、仅对 `phonemeDurationV2` 机械重定、复核失败保留原错；
-5. `Lower.lower` 不裁剪越界 offset、保留 Bezier handle、拒绝 `segmentRefMismatch`、非输出 later-write-wins、输出 pin 冲突必拒与 `loweredPins` 回退矩阵；
+5. `Lower.lower` 不裁剪越界 offset、保留 Bezier handle、拒绝 `segmentRefMismatch`、非输出 later-write-wins、输出 pin 冲突必拒；
 6. `adjudicate` 跳过 `modelOutputV1` 与三阶段 `checkedProbe`（静态短路、lowering 失败仍聚合身份冲突、全空方可通过）；
-7. `planRepatch` / `runRepatch` / `replacePin` 与 `History` 集成（全降级零历史边、非空单边且一步 undo 精确还原、陈旧 pin 拒绝、世代降级与输出隔离）。
+7. `planRepatch` / `runRepatch` / `replacePin` 与 `History` 集成（全降级零历史边、非空单边且一步 undo 精确还原、陈旧 pin 拒绝、输出隔离）。
 -/
 
 set_option autoImplicit false
@@ -42,14 +42,13 @@ theorem describePayload_matches_describe (ch : PinChannel) (payload : PinPayload
     try (subst h; rfl)
 
 theorem describePayload_pitch_rejects_duration (payload : PinPayload)
-    (hdur : payload.schema = .phonemeDurationV1 ∨ payload.schema = .phonemeDurationV2) :
+    (hdur : payload.schema = .phonemeDurationV2) :
     ∃ err, describePayload .pitch payload = .error err := by
   cases payload <;> simp [PinPayload.schema] at hdur
   · exact ⟨_, rfl⟩
-  · exact ⟨_, rfl⟩
 
 theorem describePayload_duration_rejects_pitch (payload : PinPayload)
-    (hpitch : payload.schema = .pitchPointsV1 ∨ payload.schema = .pitchCurveV1 ∨
+    (hpitch :
       payload.schema = .scorePitchV2 ∨ payload.schema = .pitchCurveV2) :
     ∃ err, describePayload .duration payload = .error err := by
   cases payload <;> simp [PinPayload.schema] at hpitch
@@ -321,7 +320,7 @@ theorem expressibleOrRedirect_durationV2_redirects_drifted_unit {Ph : Type}
   simp [expressibleOrRedirect, Generic.PinBinding.checkOrRedirect, hdrift, hred, hrecheck]
 
 -- ============================================================
--- 5. Lowering 与回退矩阵
+-- 5. Lowering
 -- ============================================================
 
 theorem lowerOne_scorePitchV2_preserves_length_no_clamping
@@ -404,48 +403,6 @@ theorem lower_rejects_ambiguous_output_pins
   cases hc : pin1.channel <;> rw [hc] at hch <;>
     simp [lower, lowerAux, h1, h2, hc, ← hch, hsame, putChannelPin, lookupAssoc, putAssoc, hor]
 
-theorem loweredPins_fallback_legacy_requires_checkedPins
-    (caps : RuntimeCapabilities) (notes : List PinNote) (resolved : List ResolvedPin)
-    (legacyChecked : LoweredPins)
-    (hnolower : caps.hasLowerPins = false)
-    (hlegacy : fallbackAllowed (resolved.map (fun r => r.descriptor.payloadSchema)) = true) :
-    (caps.hasCheckedPins = true → loweredPins caps notes resolved legacyChecked = .ok legacyChecked) ∧
-    (caps.hasCheckedPins = false → loweredPins caps notes resolved legacyChecked = .error .missingPinLowering) := by
-  constructor <;> intro hchk <;> simp [loweredPins, hnolower, hlegacy, hchk]
-
-theorem loweredPins_fallback_rejects_any_v2
-    (caps : RuntimeCapabilities) (notes : List PinNote) (resolved : List ResolvedPin)
-    (legacyChecked : LoweredPins) (bad : ResolvedPin)
-    (hnolower : caps.hasLowerPins = false)
-    (hmem : bad ∈ resolved)
-    (hv2 : payloadGeneration bad.descriptor.payloadSchema ≠ 1) :
-    ∃ badSchema,
-      payloadGeneration badSchema ≠ 1 ∧
-      loweredPins caps notes resolved legacyChecked = .error (.unsupportedPinSchema badSchema) := by
-  have hfb : fallbackAllowed (resolved.map (fun r => r.descriptor.payloadSchema)) = false := by
-    unfold fallbackAllowed
-    rw [List.all_eq_false]
-    exact ⟨bad.descriptor.payloadSchema, List.mem_map_of_mem hmem, by simp [hv2]⟩
-  have hex : ∃ s ∈ resolved.map (fun r => r.descriptor.payloadSchema), decide (payloadGeneration s ≠ 1) = true :=
-    ⟨bad.descriptor.payloadSchema, List.mem_map_of_mem hmem, decide_eq_true hv2⟩
-  let pred : PayloadSchema → Bool := fun s => decide (payloadGeneration s ≠ 1)
-  cases hfind : List.find? pred (resolved.map (fun r => r.descriptor.payloadSchema)) with
-  | none =>
-      rcases hex with ⟨s, hs, hpred⟩
-      have hnone := List.find?_eq_none.mp hfind s hs
-      exact absurd hpred (by simp [pred, hnone])
-  | some s =>
-      have hs : pred s = true := List.find?_some hfind
-      refine ⟨s, of_decide_eq_true hs, ?_⟩
-      unfold loweredPins
-      dsimp only
-      rw [hnolower, hfb]
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      change
-        (match List.find? pred (resolved.map (fun r => r.descriptor.payloadSchema)) with
-          | some bad => Except.error (LifecycleError.unsupportedPinSchema bad)
-          | none => .error LifecycleError.missingPinLowering) = _
-      rw [hfind]
 
 -- ============================================================
 -- 6. 身份裁决与三阶段 `checkedProbe`
@@ -476,13 +433,13 @@ private def staticIssueOf (space : Space ElemId) (trackId : TrackId) (p : SvsPat
 
 /-- 现有入口直接复用公共成功契约，不重证一份独立的控制流性质。 -/
 theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
-    (caps : RuntimeCapabilities) (trackId : TrackId) (notes : List PinNote)
-    (vb ph : Option String) (patches : List SvsPatch) (legacyChecked : LoweredPins)
+    (trackId : TrackId) (notes : List PinNote)
+    (vb ph : Option String) (patches : List SvsPatch)
     (probe : ProbeInput) (pins : LoweredPins)
     (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
     (extras : SvsExtras := {}) :
-    let stages := checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .passed pins ↔
+    let stages := checkedProbeStages digest trackId notes vb ph patches probe space extras
+    checkedProbe digest trackId notes vb ph patches probe space extras = .passed pins ↔
       stages.staticIssues () = [] ∧ ∃ resolved,
         stages.resolve () = .ok resolved ∧ stages.lower resolved = .ok pins ∧
         stages.modelIssues pins = [] ∧ stages.identityIssues () = [] := by
@@ -490,17 +447,17 @@ theorem checkedProbe_passed_iff_stages_clean (digest : PinBase → String)
   rw [← Generic.pipeline_passed_iff]
   unfold checkedProbe
   cases Generic.runCheckPipeline
-    (checkedProbeStages digest caps trackId notes vb ph patches legacyChecked probe space extras) <;>
+    (checkedProbeStages digest trackId notes vb ph patches probe space extras) <;>
     simp [Generic.PipelineOutcome.fold]
 
 theorem checkedProbe_static_vetoes_before_lowering
-    (digest : PinBase → String) (caps : RuntimeCapabilities)
+    (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (probe : ProbeInput)
     (bad : SvsPatch) (hmem : bad ∈ patches)
     (space : Space ElemId := emptySpace) (extras : SvsExtras := {})
     (hunaligned : bad.alignedIn space = false) :
-    ∃ issues, checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .failed issues ∧
+    ∃ issues, checkedProbe digest trackId notes vb ph patches probe space extras = .failed issues ∧
       ({ stage := .static
          trackId := trackId
          patchId := some bad.pid
@@ -524,15 +481,15 @@ theorem checkedProbe_static_vetoes_before_lowering
   · exact List.ne_nil_of_mem hmemStatic
 
 theorem checkedProbe_lowering_failure_includes_identity_conflicts
-    (digest : PinBase → String) (caps : RuntimeCapabilities)
+    (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (probe : ProbeInput)
     (resolved : List ResolvedPin) (pinErr : LifecycleError)
     (space : Space ElemId := emptySpace) (extras : SvsExtras := {})
     (hstatic : ∀ p ∈ patches, p.alignedIn space = true)
     (hres : resolvePins trackId patches extras = .ok resolved)
-    (hlow : loweredPins caps notes resolved legacyChecked = .error pinErr) :
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras =
+    (hlow : lower resolved notes = .error pinErr) :
+    checkedProbe digest trackId notes vb ph patches probe space extras =
       .failed (({ stage := .pin, trackId := trackId, reason := pinErr } : CheckIssue) ::
         adjudicate digest trackId notes vb ph patches extras) := by
   have hempty : patches.filterMap (staticIssueOf space trackId) = [] := by
@@ -544,20 +501,20 @@ theorem checkedProbe_lowering_failure_includes_identity_conflicts
   rfl
 
 theorem checkedProbe_passed_iff_clean
-    (digest : PinBase → String) (caps : RuntimeCapabilities)
+    (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String)
-    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (probe : ProbeInput)
     (pins : LoweredPins)
     (space : Space ElemId := emptySpace) (extras : SvsExtras := {}) :
-    checkedProbe digest caps trackId notes vb ph patches legacyChecked probe space extras = .passed pins ↔
+    checkedProbe digest trackId notes vb ph patches probe space extras = .passed pins ↔
       (∀ p ∈ patches, p.alignedIn space = true) ∧
       ∃ resolved,
         resolvePins trackId patches extras = .ok resolved ∧
-        loweredPins caps notes resolved legacyChecked = .ok pins ∧
+        lower resolved notes = .ok pins ∧
         probe.modelErrors = [] ∧
         adjudicate digest trackId notes vb ph patches extras = [] := by
   simpa [checkedProbeStages, List.filterMap_eq_nil_iff] using
-    checkedProbe_passed_iff_stages_clean digest caps trackId notes vb ph patches legacyChecked probe pins space extras
+    checkedProbe_passed_iff_stages_clean digest trackId notes vb ph patches probe pins space extras
 
 -- ============================================================
 -- 7. `planRepatch` / `runRepatch`、`replacePin` 与 History 纪律
@@ -608,28 +565,6 @@ theorem runRepatch_nonempty_single_edge_and_undo_restores {Ph : Type}
       exact Generic.run_single_edge_and_undo_restores (Command.executeReplay defaultPatchIdMinter)
         svsCommand_replayConsistent hv hmax htip _ (some pin) (some "repatch") committed
 
-theorem replacePin_rejects_downgrade {Ph : Type}
-    (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)
-    (vb ph : Option String) (np : NotePhonemes Ph)
-    (patchId newPatchId : String) (oldPatch : SvsPatch)
-    (oldDesc newDesc : Descriptor) (newPayload : PinPayload) (pin : Option NodeId)
-    (track : SvsTrack) (htrack : Workspace.fetchTrack h.present trackId = .ok track)
-    (hfound : findAlivePatch track.patches patchId = some oldPatch)
-    (hsem : oldPatch.semanticsImplemented track.extras = true)
-    (hch : oldPatch.pinChannel? = some .pitch)
-    (hdescOld : describePayload .pitch oldPatch.payload = .ok oldDesc)
-    (hdescNew : describePayload .pitch newPayload = .ok newDesc)
-    (hnotOutput : newDesc.payloadSchema ≠ .modelOutputV1)
-    (hdowngrade : payloadGeneration newDesc.payloadSchema < payloadGeneration oldDesc.payloadSchema) :
-    replacePin digest h trackId vb ph np patchId newPatchId newPayload pin =
-      .error (.pinSchemaDowngrade oldDesc.payloadSchema newDesc.payloadSchema) := by
-  have hcant : canReplace oldDesc.payloadSchema newDesc.payloadSchema = false :=
-    replacePin_no_downgrade oldDesc.payloadSchema newDesc.payloadSchema hdowngrade
-  have hnotEq : (newDesc.payloadSchema == PayloadSchema.modelOutputV1) = false :=
-    beq_false_of_ne hnotOutput
-  unfold replacePin
-  simp only [htrack, hfound, hsem, hch, hdescOld, hdescNew, hcant, hnotEq,
-    Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
 
 theorem replacePin_rejects_modelOutput_target {Ph : Type}
     (digest : PinBase → String) (h : SvsHistory) (trackId : TrackId)

@@ -6,10 +6,10 @@ import NeumeCore.SVS.Pin
 # 输出数据与投影
 
 D5：模型输出干预（`model_output_v1`）、`OutputPipeline`（Duration → Pitch → Result
-有向级联）与 `OutputEditor`（提取、显式写入、重挂与 legacy/v2 双向隔离墙）的纯语义模型。
+有向级联）与 `OutputEditor`（提取、显式写入、重挂与 普通 双向隔离墙）的纯语义模型。
 
 本层对应上游实现中的三个模块：输出投影（局部截取与精确插值）、输出管线（有向级联）、
-输出编辑器（提取 / 显式写入 / 重挂与 legacy·v2 隔离墙）。逐模块对照见 `docs/PROVENANCE.md`。
+输出编辑器（提取 / 显式写入 / 重挂与 普通 隔离墙）。逐模块对照见 `docs/PROVENANCE.md`。
 
 所有连续数值均保持精确 `Coord`（有理数），不引入 IEEE 754 浮点近似或运行身份字段。
 -/

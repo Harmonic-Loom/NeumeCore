@@ -129,7 +129,7 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 | Syllable、PhonologyRef | 当前 SVS 表示 | 留在领域实例中 |
 | 三拍分窗、空白归属 | 当前渲染策略 | 留在策略实例中 |
 | scoreRegionV1 | 当前 SVS 身份规则 | 已有公共检查适配；仍需接入完整生命周期 |
-| legacy/v2 schema、世代迁移 | 单调世代规则已下沉 `GenerationPolicy`；schema 集留在 SVS | 保留兼容行为，不进入公共主体协议 |
+| 普通 schema、世代迁移 | 单调世代规则已下沉 `GenerationPolicy`；schema 集留在 SVS | 保留兼容行为，不进入公共主体协议 |
 | Duration → Pitch → Result | 公共 DAG 上的当前输出实例 | 已证明与 Cascade 及原入口等价；领域策略在 `SVS/OutputPipeline` |
 | 拆分/合并/跨轨拖动 | 统一 `SvsWorkspace` 上的手势规划器 | 已编译为标准 `Command.batch` 并复用通用提交/撤销契约，保留领域特有降级 |
 
@@ -142,7 +142,7 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
   降低成功才合并现场与身份问题。不能把这个分阶段策略误写成 Resolve 的全流程不短路契约。
 - `Generic/Repatch` 提供逐项尝试、完整报告与删除/挂载计划。现有 `planRepatch` 接入它，
   旧递归实现与迁移等价证明已退役。全降级不产生编辑直接复用公共定理。
-  schema、重定向、世代和底料计算仍由 `planRepatchOne` 等领域回调负责。
+  schema、重定向、隔离规则和底料计算仍由 `planRepatchOne` 等领域回调负责。
 - `Generic/HistoryLaws` 将原 pin 专用的单边提交/一步撤销证明推广到任意满足重放契约的执行器。
   `runRepatch` 与 `replacePin` 复用它。必须保留 `cursor = seq` 和 `maxEdges ≥ 2` 前提：
   当前 History 的 undo 沿全局序号导航，分叉提交后不能无条件声称一步返回分叉起点。
@@ -237,6 +237,6 @@ lake exe neume_core
 第六阶段新增通用内容寻址缓存 6 项检查。
 `Generic/PinBinding.lean` 统一对齐候选、支持集比较与联合裁决；具体特征、容差和执行环境由适配器提供。
 
-当前工程为 505 条公开定理，全部检查合计 624 项。
+当前工程为 496 条公开定理，全部检查合计 620 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

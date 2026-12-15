@@ -258,14 +258,14 @@ def run : IO Unit := do
       (.duration [20, 28]) "stale-digest")
     (.error .outputContextChanged)
 
-  -- D05q: outputPut 拒绝覆盖同槽 legacy 或 v2 pin
-  let legacySlot : SlotPatch :=
+  -- D05q: outputPut 拒绝覆盖同槽 普通 pin
+  let ordinarySlot : SlotPatch :=
     { id := "leg1", noteId := "n1", channel := .duration, schema := .phonemeDurationV2,
       baseDigest := "b", payload := none }
   check "D05q outputPut rejects non-output existing pin in same slot"
-    (outputPut testDigest cleanExtracted [legacySlot] "out1" "n1" .duration
+    (outputPut testDigest cleanExtracted [ordinarySlot] "out1" "n1" .duration
       (.duration [20, 28]) (testDigest durProjN1.base))
-    (.error .legacyPinRequiresExplicitRemoval)
+    (.error .ordinaryPinRequiresExplicitRemoval)
 
   -- D05r: outputRepatch 成功重挂返回 repatched 并刷新摘要
   let oldOutSlot : SlotPatch :=
@@ -288,7 +288,7 @@ def run : IO Unit := do
   let mixed : List ChannelPinRef :=
     [{ noteId := "n1", schema := .scorePitchV2 },
      { noteId := "n2", schema := .modelOutputV1 },
-     { noteId := "n3", schema := .pitchPointsV1 }]
+     { noteId := "n3", schema := .pitchOffsetV2 }]
   let (outRefs, nonOutRefs) := splitPins mixed
   check "D05t splitPins and hasOutputPins isolate modelOutputV1"
     (hasOutputPins mixed, hasOutputPins nonOutRefs,

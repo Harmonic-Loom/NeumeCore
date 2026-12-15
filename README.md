@@ -27,12 +27,12 @@
 5. **Neume D1 Melisma 音节分组代数**：显式续音旗标的单趟纯派生，以及守恒、组头存在、连续编号、删头晋升、出缝断组和拆分并组定理；
 6. **Neume D2 分窗与可重放缓存**：`RestSplit3Beats` 的守恒、包络、阈值、死区和固定切分局部性；Pure-FP 抽象重放与健全缓存同新鲜渲染的等价；
 7. **Neume D3 Stable Phonology Ref**：稳定 unit/segment ref、四级严格解析、派生-解析往返，以及删头/出缝后的机械重定向与越界失败；
-8. **Neume D4 Pin Carrier 与生命周期编排**：carrier/descriptor、三类底料生存矩阵、单调世代、probe/fallback 门禁、note_tick lowering 与 Resolve probe 闭环（`Pin`），以及通道分派、`phonology_digest` 门禁、全 schema `expressible` / `redirect`、完整 `Lower`（later-write-wins 与 `ambiguousOutputPins`）、三阶段 `checkedProbe`、`repatch` / `replacePin` 单边 History 集成（`PinLifecycle`）。原 `PinLifecycle` 与 `Gestures` 的平行状态已统一收敛到 `SVS/Workspace`（`SvsWorkspace` / `SvsPatch` / `SvsHistory`）；
-9. **Neume D5 模型输出干预与级联管线**：`model_output_v1` 局部投影与精确有理数线性插值、同阶段快照隔离与上游一票否决（`Output`）、Duration → Pitch → Result 级联与下游失败保留上游投影（`OutputPipeline`），以及提取/显式写入/重挂与 legacy/v2 双向隔离墙（`OutputEditor`）；
+8. **Neume D4 Pin Carrier 与生命周期编排**：carrier/descriptor、三类底料生存矩阵、输出隔离与 probe 门禁、note_tick lowering 与 Resolve probe 闭环（`Pin`），以及通道分派、`phonology_digest` 门禁、全 schema `expressible` / `redirect`、完整 `Lower`（later-write-wins 与 `ambiguousOutputPins`）、三阶段 `checkedProbe`、`repatch` / `replacePin` 单边 History 集成（`PinLifecycle`）。原 `PinLifecycle` 与 `Gestures` 的平行状态已统一收敛到 `SVS/Workspace`（`SvsWorkspace` / `SvsPatch` / `SvsHistory`）；
+9. **Neume D5 模型输出干预与级联管线**：`model_output_v1` 局部投影与精确有理数线性插值、同阶段快照隔离与上游一票否决（`Output`）、Duration → Pitch → Result 级联与下游失败保留上游投影（`OutputPipeline`），以及提取/显式写入/重挂与 普通 双向隔离墙（`OutputEditor`）；
 10. **轻量纯状态机三件套（`RuntimeSpec`）**：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 `solo`/`mute` 路由矩阵，以及 `GlobalsGate` 无短路门禁与 `TrackGlobals` 合并/无壳清理；
 11. **跨层手势降级联动（`Gestures`）**：`SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、原生 `Transport` 重定向被吸收 pin 并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）、`DragNoteAcrossTracks`（内容复制、清除 melisma 旗标、源 pin 守恒进墓地且零迁移）。三类手势编译为标准 `SvsCommand.batch`，复用统一 `SvsHistory` 单边提交/一步 undo。
 
-此外，`Generic/` 提供不依赖 SVS 类型的通用编排与内容寻址缓存：`Artifact`（候选/已验证产物门禁）、`StageGraph`（多阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值）、`CheckEngine`（两阶段检查引擎）、`GenerationPolicy`（单调世代门禁）与 `ContentCache`（纯函数 dehydrate/hydrate 与逐阶段缓存复用）。
+此外，`Generic/` 提供不依赖 SVS 类型的通用编排与内容寻址缓存：`Artifact`（候选/已验证产物门禁）、`StageGraph`（多阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值）、`CheckEngine`（两阶段检查引擎）、`GenerationPolicy`（模型输出隔离）与 `ContentCache`（纯函数 dehydrate/hydrate 与逐阶段缓存复用）。
 
 整个工程**零外部 Lean 依赖**（无 Mathlib），全部核心定理经 `#print axioms` 核验仅依赖 Lean 标准公理 `[propext, Classical.choice, Quot.sound]`，无 `sorry` / `admit` / 自定义 `axiom`。
 
@@ -63,7 +63,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **624 项检查**（含 5 项 Pin 提交边界回归及 70 项 Pin 移植与标注实验）：
+可执行程序运行 **620 项检查**（含 5 项 Pin 提交边界回归及 70 项 Pin 移植与标注实验）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -73,8 +73,8 @@ lake exe neume_core
 - **10 项** Neume D1 显式 melisma 分组、删头晋升、出缝断组与拆分并组检查（`SyllableChecks.lean`）；
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
-- **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
-- **34 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）； `projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测。
+- **18 项** Neume D4 pin carrier 生存矩阵、输出隔离与 probe（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
+- **32 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）； `projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测。
 - **70 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
 - **17 项** New Pin 核心检查，普通 Pin 的 probe 与点列移植共用 `inspectSupport`（`PinBindingChecks.lean`）：缓存过期不等于意图失效；对齐歧义保留候选；`inspectScope` 按输入顺序保留全部证据，区分单笔阻断与联合冲突。`explain` 保留新旧产物键及绑定证据，`review` 只投影裁决与过期标志。
 - **32 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚和容差。`RenderContext.frameWarp` 仅用于本次渲染，不随工程保存；恢复后由宿主提供，自动生成不得调用 `outputRepatch` 刷新锚。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝。
@@ -89,19 +89,19 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **93 个 `.lean` 文件**，包含 **505 条公开定理**（含私有辅助引理共 **693 条**）。
+当前共 **93 个 `.lean` 文件**，包含 **496 条公开定理**（含私有辅助引理共 **684 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
 第五阶段新增 18 条公开定理：候选/已验证产物门禁、N 阶段链与独立 Result 节点的计算视图等价及保持、
 单遍拓扑求值与参考递归求值的逐点等价。
 第六阶段新增通用内容寻址缓存（`Generic/ContentCache`）、将两阶段检查引擎下沉至 `Generic/CheckEngine`、
-单调世代门禁下沉至 `Generic/Protocol`，并将 `PinLifecycle` 与 `Gestures` 的平行状态统一收敛到 `SVS/Workspace`。
+`PinLifecycle` 与 `Gestures` 共享 `SVS/Workspace`，普通替换与模型输出编辑由 SVS 领域规则隔离。
 
 ### 公共协议与实例（新增）
 
 - `Generic/Protocol`：独立的状态变化与观测关系、附带精化证明的实现、意图适用性与事实投影、
-  单调 `GenerationPolicy`（拒绝世代降级）；多步执行精化、执行/观测组合、依赖不变性，以及重新绑定不能绕过适用性检查。
+  多步执行精化、执行/观测组合、依赖不变性，以及重新绑定不能绕过适用性检查。
 - `Generic/DependencyGraph`：固定有限 DAG 的良基递归失效传播、声明式可达性健全/完备证明、
   变化集合单调性及未受影响节点的纯计算结果保持；`evaluateAll` 按拓扑序单遍求值，
   共享子图只求值一次，并由 `evaluateAll_eq_evaluate` 保证与参考求值逐点等价。
@@ -182,23 +182,25 @@ lake exe neume_core
 
 ### 8. Neume D4：Pin Carrier、身份门禁与生命周期编排
 
-- [Pin.lean](<NeumeCore/SVS/Pin.lean>) & [PinLaws.lean](<NeumeCore/SVS/PinLaws.lean>)（23 条公开定理）：
-  - `Carrier` / `PayloadSchema` / `BaseSchema` / `Descriptor` 覆盖 legacy、v2 与 model output；`modelOutputV1` 不含 seed/backend/Pure-FP 等执行身份。
-  - `Pin<S>` 底料只含 track/note 与 `note_tick`：改词、换声库、改音高和拖动均不变，track/note origin 变化必失配。`Pin<Co<S,Ph>>` 钉 unit、全组 lyric/phonemes 与 phonology digest：音高/拖动/组外编辑不变，组内事实、dictionary digest 或 unitHead 变化必失配。
-  - legacy 生效续音忽略自身 lyric/phonemes；`canReplace` 拒绝一切世代降级并双向隔离 `modelOutputV1`，纯 score v2 不要求 probe，任何 v2 都禁止 legacy fallback。
+保留两种引用原语：结构引用和生成特征引用。两者共用证据判定，但底料按载荷选择。见 [Pin 存量审计](docs/PIN_AUDIT.md)。
+
+- [Pin.lean](<NeumeCore/SVS/Pin.lean>) & [PinLaws.lean](<NeumeCore/SVS/PinLaws.lean>)（19 条公开定理）：
+  - `Carrier` / `PayloadSchema` / `BaseSchema` / `Descriptor` 覆盖 普通 与 model output；`modelOutputV1` 不含 seed/backend/Pure-FP 等执行身份。
+  - `scoreRegionV1` 只钉轨道、音符身份与 `note_tick` 坐标约定；`phonemeCorrespondenceV1` 另检查分组与语音学事实。这两条不是 模型输出的通用规则。
+  - `canReplace` 双向隔离模型输出，纯乐谱批次无需物化音素。
   - `lowerPitchV2` 精确平移 offset 并保持 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
 - [Workspace.lean](<NeumeCore/SVS/Workspace.lean>)：统一 SVS 工程状态 `SvsWorkspace`（音符存于 `Track.elementsById`，Pin 统一为 `EditPatch PinPayload`，永久 ID 复用 `space.seen`，历史为 `History SvsWorkspace SvsCommand`），替代原 `PinLifecycle` / `Gestures` 的平行状态。
 - [PinLifecycle.lean](<NeumeCore/SVS/PinLifecycle.lean>) & [PinLifecycleLaws.lean](<NeumeCore/SVS/PinLifecycleLaws.lean>)：
   - 全 7 种 schema 的 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1` 与 `mountBase` schema 错配拦截。
   - `expressible` 界内充要条件（`pitchCurveV2` 忽略 handle）、`expressibleOrRedirect` 优先保留可表达负载并在 melisma 漂移后仅重写 `unit`/`member`（复核失败保留原错）。
-  - 完整 `Lower.lower`（无裁剪平移、`segmentRefMismatch` 拒绝、非输出 later-write-wins、输出 pin 冲突必拒）与 `loweredPins` 回退矩阵；`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe` 静态短路及 lowering 失败仍聚合身份冲突；`repatch`（全降级零边、混合单边）与 `replacePin` 接入统一 `SvsHistory` 且一步 `undo` 精确还原。
+  - `lower` 统一处理点列、曲线手柄、音素时长和模型输出；不再接受宿主预先检查的替代结果。
 
 ### 9. Neume D5：模型输出干预、级联管线与双向隔离墙
 
 - [Output.lean](<NeumeCore/SVS/Output.lean>) & [OutputLaws.lean](<NeumeCore/SVS/OutputLaws.lean>)（37 条公开定理）：
   - `project` 按实际音素边界投影局部底料与帧窗口；`validate` 校验 duration 预算守恒与 pitch 点列递增/界内范围；精确有理数 `interpolate` 命中端点且 `applyValues` 保持音素段边界连续。
   - `merge` 对同阶段同轨多音符严格共享前置快照、互不污染，上游故障一票否决且在 `available = false` 时不伪造投影。
-  - `OutputPipeline.runPipeline` 保证 Duration → Pitch → Result 有向级联，且下游 pitch 失败时不抹掉已取得的 duration 投影；`OutputEditor` 阻止上游冲突阻塞下的 pitch 写入，并与 `replace_pin` 共同构成 legacy/v2 ↔ `modelOutputV1` 双向隔离墙。
+  - `OutputPipeline.runPipeline` 保证 Duration → Pitch → Result 有向级联，且下游 pitch 失败时不抹掉已取得的 duration 投影；`OutputEditor` 阻止上游冲突阻塞下的 pitch 写入，并与 `replace_pin` 共同构成 普通 ↔ `modelOutputV1` 双向隔离墙。
 
 ### 10. 轻量纯状态机与跨层手势降级联动
 
@@ -213,7 +215,7 @@ lake exe neume_core
 
 ## 不可省略的语义
 
-`compareOperation` 按实际父节点对比，`citeFragment` 不写计算依赖，`transplantMany` 将显式选择的多项移植提交为一条历史边。`fragmentInputs` 与 `operationImpact` 按生成节点聚合，不把参考标注当作计算边。`Generation.inputOrigins` 按真实父链追溯当前值，区分最近变化、基线、不匹配、证据缺失和派生产物。[OperationArchive](NeumeCore/Editing/OperationArchive.lean) 与 [Annotation](NeumeCore/Editing/Annotation.lean) 分别承担重访和来源标注。`Editing.OperationArchive` 只依赖 `History`，按实际父节点记录操作并复用历史重放。`PinTransfer.revisit` 可只读重访会话归档中的普通编辑和移植，不受撤销窗口压缩影响。浏览只提供候选，操作标注允许纯文本及可选来源，失联不丢原文。标注与标签不改变历史；从历史快照提取 `scorePitchV2`、`pitchOffsetV2` 或已核对音素对应的 `phonemeDurationV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pin 移植实验](docs/PIN_TRANSFER.md)。
+[OperationArchive](NeumeCore/Editing/OperationArchive.lean) 管理按真实父节点重访；[Annotation](NeumeCore/Editing/Annotation.lean) 保存自由标注及可选引用。`fragmentInputs` 和 `operationImpact` 只沿计算依赖查询。参考不写计算边；`transplantMany` 才显式写入一条历史边。见 [操作与移植](docs/PIN_TRANSFER.md)。
 
 SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校验预期游标，禁止直接提交外部计划；提交错误保留底层原因。详见 [ADR-001](docs/ADR-001-EDITING.md)。
 
@@ -235,7 +237,7 @@ SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校
 16. `Resolve.runCheck` 严守无短路聚合与单条一票否决（`passed ↔ transportEntries = [] ∧ resolveEntries = []`）；`:probe` 阶段仅豁免静态 digest 比对、不豁免 Transport 锚点死亡；通过后按遍历序将 payload 折叠到端口（同端口后写覆盖前写）。
 17. Melisma 续音旗标仅在与直接前驱贴接时生效；删头、出缝和拆分后必须重新派生组头与序号，不能把旧 `Membership` 当作持久事实。
 18. Segment ref 的四级查找任一失败都必须返回原 ref；redirect 只按锚定音符当前 membership 重写 unit/member、保留 index，越界时不得猜测替代音素。
-19. Pin base 只包含所属 carrier 的输入事实：score 不受语音学连坐，correspondence 必须覆盖全组事实与 phonology digest；任何 v2 → legacy 降级或 legacy fallback 猜解都必须拒绝，运行身份不得进入结构底料。
+19. 普通 Pin 按载荷选择身份底料；V2 的乐谱身份不受语音学连坐，音素对应覆盖全组事实与词典摘要。模型输出依赖生产者投影，不走普通输入身份裁决。
 20. 分窗必须守恒并包络音符；固定三拍切分是前后缀局部性的前提，不是“任意 tick 编辑只影响一窗”的无条件承诺。Pure-FP 抽象只保证完整输入与显式噪声下的可重放性，缓存命中正确性还必须满足 `CacheSound`。
 21. 公共实现成功执行必须精化调用方选定的语义关系；重新绑定事实不能绕过意图适用性检查。
 22. DAG 传播标记的是计算失效，不是意图失效。未标记结果复用要求图/计算函数不变、未标记输入相同且无隐藏依赖。

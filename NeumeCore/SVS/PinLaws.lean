@@ -4,7 +4,7 @@ import NeumeCore.Editing.ResolveLaws
 /-!
 # NeumeCore.PinLaws
 
-D4：pin carrier 的爆炸半径、生存矩阵、单调世代门禁、probe 最小依赖、
+D4：pin carrier 的爆炸半径、生存矩阵、模型输出隔离、probe 最小依赖、
 lowering 与 Coconut Resolve 衔接。底料都是纯输入事实投影，不运行 G2P。
 -/
 
@@ -135,59 +135,24 @@ theorem correspondenceV1_sensitive_to_unit_head
   exact hchange (congrArg PhonemeCorrespondenceV1.unitHead heq)
 
 -- ============================================================
--- 3. Legacy：生效续音的自身歌词/显式音素免疫
--- ============================================================
-
-/-- 生效续音的身份来自组头，自身 lyric/phonemes 编辑严格不影响 legacy base。 -/
-theorem pinInputV1_continuation_ignores_own_lyric
-    (voicebank : Option String) (note head : PinNote) (membership : Membership)
-    (hcontinuation : membership.isContinuation = true)
-    (newLyric : Option String) (newPhonemes : Option (List (String × String))) :
-    derivePinInputV1 voicebank
-        { note with lyric := newLyric, explicitPhonemes := newPhonemes } membership head =
-      derivePinInputV1 voicebank note membership head := by
-  simp [derivePinInputV1, hcontinuation]
-
--- ============================================================
--- 4. 世代、probe 与 legacy fallback 门禁
--- ============================================================
-
 theorem canReplace_iff (old new : PayloadSchema) :
     canReplace old new = true ↔
-      new ≠ .modelOutputV1 ∧ payloadGeneration old ≤ payloadGeneration new := by
-  simp [canReplace, Generic.GenerationPolicy.canReplace]
-
-/-- 任何 payload 世代降级都被拒绝。 -/
-theorem replacePin_no_downgrade (old new : PayloadSchema)
-    (hdowngrade : payloadGeneration new < payloadGeneration old) :
-    canReplace old new = false := by
-  simp [canReplace, Generic.GenerationPolicy.canReplace, Nat.not_le.mpr hdowngrade]
+      old ≠ .modelOutputV1 ∧ new ≠ .modelOutputV1 := by
+  simp [canReplace]
 
 /-- 非 `modelOutputV1` 的同 schema 替换恒允许。 -/
 theorem replacePin_same_schema (schema : PayloadSchema) (hne : schema ≠ .modelOutputV1) :
     canReplace schema schema = true := by
-  simp [canReplace, Generic.GenerationPolicy.canReplace, hne]
+  simp [canReplace, hne]
 
 /-- `replace_pin` 永远拒绝以 `modelOutputV1` 为目标（必须经模型提取写入）。 -/
 theorem replacePin_rejects_modelOutput_target (old : PayloadSchema) :
     canReplace old .modelOutputV1 = false := by
-  simp [canReplace, Generic.GenerationPolicy.canReplace]
+  simp [canReplace]
 
-/-- `replace_pin` 永远拒绝以 `modelOutputV1` 为源（目标非 `modelOutputV1` 时触发降级，
-目标为 `modelOutputV1` 时触发提取门禁）。 -/
 theorem replacePin_rejects_modelOutput_source (new : PayloadSchema) :
     canReplace .modelOutputV1 new = false := by
   cases new <;> rfl
-
-/-- legacy → v2 是显式允许的升级。 -/
-theorem replacePin_legacy_to_v2 (old new : PayloadSchema)
-    (hold : payloadGeneration old = 1) (hnew : payloadGeneration new = 2) :
-    canReplace old new = true := by
-  have hne : new ≠ .modelOutputV1 := by
-    intro h
-    subst h
-    simp [payloadGeneration] at hnew
-  simp [canReplace, Generic.GenerationPolicy.canReplace, hne, hold, hnew]
 
 /-- 纯 score v2 批次不需要 probe 物化音素序列。 -/
 theorem requiresProbe_false_for_score_v2 (schemas : List PayloadSchema)
@@ -198,28 +163,6 @@ theorem requiresProbe_false_for_score_v2 (schemas : List PayloadSchema)
   intro schema hm
   rcases hall schema hm with rfl | rfl <;> simp [requiresProbe]
 
-/-- 任一 v2 都同时关闭 fallback 资格并使回退入口返回 tagged error。 -/
-theorem legacyFallback_rejects_any_v2 (schemas : List PayloadSchema)
-    (v2 : PayloadSchema) (hm : v2 ∈ schemas) (hv2 : payloadGeneration v2 = 2) :
-    fallbackAllowed schemas = false ∧
-      ∃ schema, legacyFallback schemas = .error (.unsupportedPinSchema schema) := by
-  constructor
-  · unfold fallbackAllowed
-    rw [List.all_eq_false]
-    exact ⟨v2, hm, by simp [hv2]⟩
-  · induction schemas generalizing v2 with
-    | nil => cases hm
-    | cons schema rest ih =>
-        by_cases hlegacy : payloadGeneration schema = 1
-        · have hmrest : v2 ∈ rest := by
-            simp only [List.mem_cons] at hm
-            rcases hm with heq | hrest
-            · subst v2
-              omega
-            · exact hrest
-          have hrec := ih v2 hmrest hv2
-          simp [legacyFallback, hlegacy, hrec]
-        · exact ⟨schema, by simp [legacyFallback, hlegacy]⟩
 
 -- ============================================================
 -- 5. Lowering：只平移 anchor，保持 value

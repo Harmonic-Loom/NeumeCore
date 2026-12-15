@@ -8,7 +8,7 @@ namespace NeumeCore
 namespace Output
 
 -- ============================================================
--- 7. `Neume.Output.split` / `pins?`：与 legacy/v2 轨道分流
+-- 7. `Neume.Output.split` / `pins?`：与 普通 轨道分流
 -- ============================================================
 
 structure ChannelPinRef where
@@ -45,13 +45,13 @@ inductive OutputEditorError where
   | upstreamOutputConflict
   | outputRegionUnavailable (noteId : ElemId) (channel : OutputChannel)
   | outputContextChanged
-  | legacyPinRequiresExplicitRemoval
+  | ordinaryPinRequiresExplicitRemoval
   | outputPinNotFound (patchId : String)
   | invalidPayload (reason : OutputConflictReason)
   | invalidFeature
   deriving Repr, DecidableEq
 
-/-- 轨道在册 patch 的输出编辑器视图（覆盖 legacy/v2/modelOutputV1 三代）。 -/
+/-- 轨道在册 patch 的输出编辑器视图（覆盖 普通与模型输出）。 -/
 structure SlotPatch where
   id : String
   noteId : ElemId
@@ -63,7 +63,7 @@ structure SlotPatch where
   deriving Repr, DecidableEq
 
 def SlotPatch.toOutputPin (patch : SlotPatch) : Except OutputEditorError (ElemId × OutputPin) := do
-  if patch.schema != .modelOutputV1 then throw .legacyPinRequiresExplicitRemoval
+  if patch.schema != .modelOutputV1 then throw .ordinaryPinRequiresExplicitRemoval
   let some payload := patch.payload | throw (.outputPinNotFound patch.id)
   return (patch.noteId, { patchId := some patch.id, channel := patch.channel,
                           baseDigest := patch.baseDigest, payload := payload, feature := patch.feature })
@@ -112,7 +112,7 @@ def sameSlot (noteId : ElemId) (channel : OutputChannel) (p : SlotPatch) : Bool 
 
 /-- 严格对照 `OutputEditor.put_projection/5`：
 1. 校验 payload 合法性；
-2. 同槽所有在册 patch 必须全为 `modelOutputV1`，否则返回 `:legacy_pin_requires_explicit_removal`；
+2. 同槽所有在册 patch 必须全为 `modelOutputV1`，否则返回 `:ordinary_pin_requires_explicit_removal`；
 3. 丢弃同槽旧输出 pin 并挂上以新底料签名的新输出 pin。 -/
 def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
     (newPatchId : String) (noteId : ElemId) (channel : OutputChannel)
@@ -140,7 +140,7 @@ def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
               feature := tolerance.map (fun value => (proj.base, value)) }
           .ok (kept ++ [fresh])
       else
-        .error .legacyPinRequiresExplicitRemoval
+        .error .ordinaryPinRequiresExplicitRemoval
 
 /-- 严格对照 `OutputEditor.put/5`：先查未阻断区域，再校验 `expectedDigest` 防陈旧上下文，最后落库。 -/
 def outputPut (digest : OutputBase → String) (extracted : ExtractedOutput)

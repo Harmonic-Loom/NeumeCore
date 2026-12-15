@@ -9,7 +9,7 @@ D4 Pin 生命周期编排的可执行检查（34 项）：
 - `phonology_digest` 缺失门禁、`modelOutputV1` 提取拒绝、`mountBase` schema 校验；
 - `expressible` 全 schema 界内/handle/ref 校验；
 - `expressibleOrRedirect` 机械重定与原错保底；
-- `Lower.lower` 无裁剪偏移、handle 透传、later-write-wins、`ambiguousOutputPins` 与回退矩阵；
+- `Lower.lower` 无裁剪偏移、handle 透传、later-write-wins、`ambiguousOutputPins` ；
 - `adjudicate` 跳过 `modelOutputV1` 与三阶段 `checkedProbe`；
 - `planRepatch` / `runRepatch` / `replacePin` 历史边计数与一步 `undo` 还原。
 -/
@@ -38,8 +38,6 @@ private def noteB := mkNote "n1b" 480 720 "ignored" true
 private def notes := [noteA, noteB]
 
 private def testDigest : PinBase → String
-  | .pinInputV1 b =>
-      s!"v1:{b.voicebank.getD ""}:{b.lyric.getD ""}:{match b.group with | .head => "h" | .continuation id _ _ => s!"c:{id}"}"
   | .scoreRegionV1 b => s!"sr:{b.trackId}:{b.noteId}"
   | .phonemeCorrespondenceV1 b =>
       s!"co:{b.trackId}:{b.noteId}:{b.unitHead}:{b.members.length}:{b.phonologyDigest.getD ""}"
@@ -90,10 +88,10 @@ def run : IO Unit := do
     (.ok (describe .scorePitchV2), .ok (describe .phonemeDurationV2))
 
   check "PL02 describePayload rejects cross-channel and mismatched modelOutput"
-    (describePayload .pitch (.phonemeDurationV1 [(0, 96)]),
+    (describePayload .pitch (.phonemeDurationV2 []),
       describePayload .duration (.pitchCurveV2 []),
       describePayload .pitch (.modelOutputV1 .duration (.duration [10])))
-    (.error (.channelPayloadMismatch .pitch .phonemeDurationV1),
+    (.error (.channelPayloadMismatch .pitch .phonemeDurationV2),
       .error (.channelPayloadMismatch .duration .pitchCurveV2),
       .error (.channelPayloadMismatch .pitch .modelOutputV1))
 
@@ -107,10 +105,10 @@ def run : IO Unit := do
     (.ok (.scoreRegionV1 { trackId := "vocal", noteId := "n1", coordinates := "note_tick" }))
 
   check "PL05 mountBase rejects schema mismatch and modelOutput extraction"
-    (mountBase "vocal" notes none none "n1" (describe .scorePitchV2)
-        (some (.pinInputV1 (derivePinInputV1 none noteA ⟨"n1", "n1", 0, false⟩ noteA))),
+    (mountBase "vocal" notes none none "n1" (describe .phonemeDurationV2)
+        (some (.scoreRegionV1 (deriveScoreRegionV1 "vocal" noteA))),
       deriveBase "vocal" notes none none "n1" (describe .modelOutputV1))
-    (.error (.pinBaseSchemaMismatch .scoreRegionV1 .pinInputV1),
+    (.error (.pinBaseSchemaMismatch .phonemeCorrespondenceV1 .scoreRegionV1),
       .error .outputExtractionRequired)
 
   -- PL06–PL09: expressible 全 schema 校验
@@ -140,12 +138,6 @@ def run : IO Unit := do
       .error (.segmentRefMismatch "n1b" ⟨"n1b", 0, 0⟩),
       .error (.phonemeIndexOutOfRange 1 1))
 
-  check "PL09 phonemeDurationV1 checks negative index and missing probe"
-    (expressible notes npTwo "n1" (.phonemeDurationV1 [(-1, 96)]),
-      expressible notes (fun _ => (none : Option (List String))) "n1" (.phonemeDurationV1 [(0, 96)]))
-    (.error (.invalidDurationIndex (-1)),
-      .error (.unknownNote "n1"))
-
   -- PL10–PL12: expressibleOrRedirect
   let brokenGroupNotes := [noteA, mkNote "n1b" 720 960 "ignored" true]
   let driftedDurPayload := PinPayload.phonemeDurationV2 [{ segment := ⟨"n1", 1, 0⟩, durationTick := 96 }]
@@ -162,7 +154,7 @@ def run : IO Unit := do
     (expressibleOrRedirect brokenGroupNotes npShort "n1b" oobDurPayload)
     (.error (.segmentRefMismatch "n1b" ⟨"n1", 1, 1⟩))
 
-  -- PL13–PL16: Lower.lower 与回退矩阵
+  -- PL13–PL15: Lower.lower
   let pV2 : ResolvedPin :=
     { patchId := "p1", channel := .pitch, noteId := "n1b"
       descriptor := describe .scorePitchV2, baseDigest := "d"
@@ -197,19 +189,6 @@ def run : IO Unit := do
       .error (.ambiguousOutputPins .pitch "n1b"),
       .error (.ambiguousOutputPins .pitch "n1b"))
 
-  let legacyResolved : ResolvedPin :=
-    { patchId := "lp", channel := .pitch, noteId := "n1"
-      descriptor := describe .pitchPointsV1, baseDigest := "d"
-      payload := .pitchPointsV1 [(0, 60)] }
-  let fallbackPins : LoweredPins := { pitch := [("n1", .pitchPoints [(0, 60)])], duration := [] }
-  check "PL16 loweredPins fallback allows legacy only with checked_pins and rejects v2"
-    (loweredPins { hasLowerPins := false, hasCheckedPins := true } notes [legacyResolved] fallbackPins,
-      loweredPins { hasLowerPins := false, hasCheckedPins := false } notes [legacyResolved] fallbackPins,
-      loweredPins { hasLowerPins := false, hasCheckedPins := true } notes [legacyResolved, pV2] fallbackPins)
-    (.ok fallbackPins,
-      .error .missingPinLowering,
-      .error (.unsupportedPinSchema .scorePitchV2))
-
   -- PL17–PL19: adjudicate 与三阶段 checkedProbe
   let staleOutPatch : SvsPatch :=
     mkPatch "out1" "missing" .pitch "stale" (.modelOutputV1 .pitch (.pitch [(0, 60)]))
@@ -221,7 +200,7 @@ def run : IO Unit := do
   let deadPatch : SvsPatch :=
     mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, 60)])
   check "PL18 checkedProbe static transport vetoes before lowering"
-    (checkedProbe testDigest {} "vocal" notes none none [deadPatch] {} {})
+    (checkedProbe testDigest "vocal" notes none none [deadPatch] {})
     (.failed [{ stage := .static, trackId := "vocal", patchId := some "dead1",
                 noteId := some "n1", channel := some .pitch, reason := .staticTransportFailed (.discarded "unaligned") }])
 
@@ -234,7 +213,7 @@ def run : IO Unit := do
   let liveSpace : Space ElemId :=
     { ids := ["n1", "n1b"], seen := ["n1", "n1b"], version := 0, baseVersion := 0, log := [] }
   check "PL19 checkedProbe aggregates both lowering pin error and probe identity conflict"
-    (checkedProbe testDigest {} "vocal" brokenGroupNotes none (some "ph/1") [driftedDurPatch] {} {}
+    (checkedProbe testDigest "vocal" brokenGroupNotes none (some "ph/1") [driftedDurPatch] {}
       liveSpace)
     (.failed
       [{ stage := .pin, trackId := "vocal", reason := .segmentRefMismatch "n1b" ⟨"n1", 1, 0⟩ },
@@ -269,9 +248,9 @@ def run : IO Unit := do
        { patchId := "badp", status := .degraded (.pitchOffsetOutOfRange "n1" 999 480) }],
       true))
 
-  let legacyPitchPatch : SvsPatch :=
-    mkPatch "lp1" "n1" .pitch "old" (.pitchPointsV1 [(0, 60)])
-  let hRep := mkHistory [legacyPitchPatch]
+  let initialPitchPatch : SvsPatch :=
+    mkPatch "lp1" "n1" .pitch "old" (.scorePitchV2 [(0, 60)])
+  let hRep := mkHistory [initialPitchPatch]
   let v2NewPayload := PinPayload.scorePitchV2 [(0, 64)]
   let repOutcome :=
     match replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2" v2NewPayload (some 0) with
@@ -280,28 +259,25 @@ def run : IO Unit := do
         | .ok h0 => some (h1.seq, newId, schema, h0.present == hRep.present)
         | .error _ => none
     | .error _ => none
-  check "PL22 replacePin upgrades legacy->v2 in 1 edge and undoes cleanly"
+  check "PL22 replacePin updates score points in 1 edge and undoes cleanly"
     repOutcome
     (some (1, "vp2", .scorePitchV2, true))
 
   let errOf := fun res => match res with | .error e => some e | .ok _ => none
-  check "PL23 replacePin rejects v2->legacy downgrade, modelOutputV1 target, and stalePin"
+  check "PL23 replacePin rejects modelOutputV1 target and stalePin"
     [errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
         (.modelOutputV1 .pitch (.pitch [(0, 60)])) (some 0)),
      errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
-        v2NewPayload (some 99)),
-     errOf (replacePin testDigest (mkHistory [{ legacyPitchPatch with payload := v2NewPayload }])
-        "vocal" none none npTwo "lp1" "lp2" (.pitchPointsV1 [(0, 60)]) (some 0))]
+        v2NewPayload (some 99))]
     [some .outputExtractionRequired,
-     some (.stalePin 99 0),
-     some (.pinSchemaDowngrade .scorePitchV2 .pitchPointsV1)]
+     some (.stalePin 99 0)]
 
-  let foreignPatch := { legacyPitchPatch with trackId := "other" }
+  let foreignPatch := { initialPitchPatch with trackId := "other" }
   check "PL24 foreign preview cannot discard or attach on another track"
     (planRepatch testDigest "vocal" notes none none npTwo [(foreignPatch, "fresh")])
     ⟨[], [], [⟨"lp1", .degraded (.wrongTrack "vocal" "other")⟩]⟩
   check "PL25 replacePin requires an actual workspace note"
-    (errOf (replacePin testDigest (mkHistory [legacyPitchPatch] []) "vocal" none none npTwo
+    (errOf (replacePin testDigest (mkHistory [initialPitchPatch] []) "vocal" none none npTwo
       "lp1" "fresh" v2NewPayload)) (some (.unknownNote "n1"))
   check "PL26 reused ID is not a dead source"
     (errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "lp1" v2NewPayload))
@@ -351,6 +327,6 @@ def run : IO Unit := do
   check "PL34 frame projection respects correspondence support before applying duration"
     ((render "ph/1").toOption, (match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false))
     (some [.duration ⟨"n1", 1, 0⟩ 60 20], true)
-  IO.println "All 34 NeumeCore PinLifecycle checks passed."
+  IO.println "All 32 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

@@ -83,22 +83,5 @@ def check {State Intent Facts : Type} [DecidableEq Facts]
     if view.accepts (view.project s bound.intent) bound.intent then .accepted else .inapplicable
   else .baseChanged
 
-/-- 通用格式世代替换门禁：世代只升不降，隔离世代禁止作为重签目标。 -/
-structure GenerationPolicy (Schema : Type) where
-  generation : Schema → Nat
-  isolatedTarget : Schema → Bool := fun _ => false
-
-/-- 禁止世代降级；隔离目标（如模型输出提取格式）拒绝直接替换。 -/
-def GenerationPolicy.canReplace {Schema : Type} (p : GenerationPolicy Schema) (old new : Schema) : Bool :=
-  !p.isolatedTarget new && decide (p.generation old ≤ p.generation new)
-
-theorem GenerationPolicy.no_downgrade {Schema : Type} {p : GenerationPolicy Schema}
-    {old new : Schema} (h : p.canReplace old new = true) : p.generation old ≤ p.generation new := by
-  simp only [GenerationPolicy.canReplace, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact h.2
-
-theorem GenerationPolicy.rejects_isolated {Schema : Type} {p : GenerationPolicy Schema}
-    {old new : Schema} (h : p.isolatedTarget new = true) : p.canReplace old new = false := by
-  simp [GenerationPolicy.canReplace, h]
 
 end NeumeCore.Generic

@@ -32,7 +32,6 @@ private def mkNote (id : ElemId) (startTick endTick : Nat) (lyric : String)
     melismaFlag := melisma }
 
 private def testDigest : PinBase → String
-  | .pinInputV1 b => s!"v1:{b.lyric.getD ""}"
   | .scoreRegionV1 b => s!"sr:{b.trackId}:{b.noteId}"
   | .phonemeCorrespondenceV1 b =>
       s!"co:{b.trackId}:{b.noteId}:{b.unitHead}:{b.members.length}:{b.phonologyDigest.getD ""}"

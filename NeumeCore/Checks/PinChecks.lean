@@ -4,7 +4,7 @@ import NeumeCore.SVS.PinLaws
 /-!
 # NeumeCore.PinChecks
 
-D4 可执行生存矩阵：carrier 分派、三类底料爆炸半径、世代/probe/fallback、
+D4 可执行生存矩阵：carrier 分派、身份底料爆炸半径、输出隔离与 probe、
 note_tick lowering 与 Coconut Resolve 的 probe 放行。
 -/
 
@@ -59,8 +59,8 @@ private def testTarget : TestPatch → String → List (Resolve.PortRef String S
 private def testSpec := pinChannelSpec testProjection testTarget
 
 def run : IO Unit := do
-  check "D04a legacy pitch descriptor" (describe .pitchPointsV1)
-    ⟨.pitchPointsV1, .pinInputV1, .score⟩
+  check "D04a offset descriptor" (describe .pitchOffsetV2)
+    ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩
   check "D04b score pitch v2 descriptor" (describe .scorePitchV2)
     ⟨.scorePitchV2, .scoreRegionV1, .score⟩
   check "D04c phoneme duration v2 descriptor" (describe .phonemeDurationV2)
@@ -105,41 +105,23 @@ def run : IO Unit := do
     (derivePhonemeCorrespondenceV1 "track" noteB (membership "b" "b" 0)
       groupMembers (some "ph/1") != coBase) true
 
-  let legacyBase := derivePinInputV1 (some "vb") noteB memberB noteA
-  check "D04n legacy continuation ignores its own lyric and phonemes"
-    (derivePinInputV1 (some "vb")
-      { noteB with lyric := some "own", explicitPhonemes := some [("zh", "o")] } memberB noteA)
-    legacyBase
-
-  check "D04o replacement generations reject downgrade and allow upgrade"
-    (canReplace .scorePitchV2 .pitchPointsV1,
-      canReplace .pitchPointsV1 .scorePitchV2,
-      canReplace .pitchCurveV2 .pitchCurveV2,
-      canReplace .modelOutputV1 .scorePitchV2)
-    (false, true, true, false)
+  check "D04o ordinary domains" (canReplace .scorePitchV2 .pitchCurveV2) true
   check "D04t replace_pin isolates modelOutputV1 in both directions"
-    (canReplace .pitchPointsV1 .modelOutputV1,
+    (canReplace .pitchOffsetV2 .modelOutputV1,
       canReplace .scorePitchV2 .modelOutputV1,
       canReplace .modelOutputV1 .modelOutputV1,
-      canReplace .modelOutputV1 .pitchPointsV1)
+      canReplace .modelOutputV1 .pitchOffsetV2)
     (false, false, false, false)
   check "D04p pure score v2 avoids probe while duration requires it"
     (batchRequiresProbe [.scorePitchV2, .pitchCurveV2],
       batchRequiresProbe [.phonemeDurationV2],
       batchRequiresProbe [.scorePitchV2, .phonemeDurationV2])
     (false, true, true)
-  check "D04q legacy fallback rejects any v2"
-    (fallbackAllowed [.pitchPointsV1, .pitchCurveV1],
-      legacyFallback [.pitchPointsV1, .pitchCurveV1],
-      fallbackAllowed [.pitchPointsV1, .phonemeDurationV2],
-      legacyFallback [.pitchPointsV1, .phonemeDurationV2])
-    (true, .ok (), false, .error (.unsupportedPinSchema .phonemeDurationV2))
-
   check "D04r pitch lowering shifts offsets and preserves MIDI values"
     (lowerPitchV2 480 [(0, 60), (120, 62)]) [(480, 60), (600, 62)]
   check "D04s Resolve probe ignores stale digest and failing projection"
     (Resolve.resolveOne (fun _ => "fresh") testWs testPatch testSpec) (.ok "points")
 
-  IO.println "All 20 NeumeCore Pin checks passed."
+  IO.println "All 18 NeumeCore Pin checks passed."
 
 end NeumeCore.PinChecks

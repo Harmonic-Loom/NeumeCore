@@ -522,7 +522,7 @@ theorem pipeline_pitch_failure_preserves_duration_projections
     rw [hmc.2.2]
     simp [failedPitch, modelEntry]
 
-/-- `splitPins` 将 output pin 与 legacy/v2 pin 严格划分为两个不相交集合。 -/
+/-- `splitPins` 将 output pin 与 普通 pin 严格划分为两个不相交集合。 -/
 theorem splitPins_partition_schemas (pins : List ChannelPinRef) :
     (∀ p ∈ (splitPins pins).1, p.schema = .modelOutputV1) ∧
       (∀ p ∈ (splitPins pins).2, p.schema ≠ .modelOutputV1) := by
@@ -558,22 +558,22 @@ theorem outputPut_rejects_stale_digest (digest : OutputBase → String)
   simp [outputPut, hregion, putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
     Generic.PinBinding.exactSupport, hstale]
 
-/-- 同槽存在任意 legacy 或 v2 在册 pin 时，`putProjection` 必返回 `legacyPinRequiresExplicitRemoval`
+/-- 同槽存在任意 普通 在册 pin 时，`putProjection` 必返回 `ordinaryPinRequiresExplicitRemoval`
 （绝不静默升级或覆盖输入型 pin）。 -/
 theorem putProjection_rejects_non_output_existing (digest : OutputBase → String)
     (patches : List SlotPatch) (newPatchId : String)
     (noteId : ElemId) (channel : OutputChannel)
     (payload : OutputPayload) (proj : OutputProjection)
     (hvalid : validate channel payload proj = .ok ())
-    (legacy : SlotPatch) (hmem : legacy ∈ patches)
-    (hslot : sameSlot noteId channel legacy = true)
-    (hnonOut : legacy.schema ≠ .modelOutputV1) :
+    (ordinary : SlotPatch) (hmem : ordinary ∈ patches)
+    (hslot : sameSlot noteId channel ordinary = true)
+    (hnonOut : ordinary.schema ≠ .modelOutputV1) :
     putProjection digest patches newPatchId noteId channel payload proj =
-      .error .legacyPinRequiresExplicitRemoval := by
+      .error .ordinaryPinRequiresExplicitRemoval := by
   have hall : (patches.filter (sameSlot noteId channel)).all
       (fun p => isOutputSchema p.schema) = false := by
     rw [List.all_eq_false]
-    refine ⟨legacy, List.mem_filter.mpr ⟨hmem, hslot⟩, ?_⟩
+    refine ⟨ordinary, List.mem_filter.mpr ⟨hmem, hslot⟩, ?_⟩
     simp [isOutputSchema, hnonOut]
   simp [putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
     Generic.PinBinding.exactSupport, hvalid, hall]
@@ -596,24 +596,24 @@ theorem outputRepatch_degraded_preserves_patches (digest : OutputBase → String
 
 /-- 双向隔离墙总定理：
 1. `replace_pin`（`canReplace`）双向拒绝以 `modelOutputV1` 为源或目标；
-2. `OutputEditor.putProjection` 拒绝在同槽存在任何非 `modelOutputV1`（legacy/v2）在册 pin 时写入。
+2. `OutputEditor.putProjection` 拒绝在同槽存在任何非 `modelOutputV1`（普通）在册 pin 时写入。
 二者联合确保输入型 pin 与输出型 pin 之间只能通过显式 unmount 迁移，无任何隐式越界。 -/
 theorem output_and_replace_bidirectional_isolation (old new : PayloadSchema)
     (digest : OutputBase → String) (patches : List SlotPatch) (newPatchId : String)
     (noteId : ElemId) (channel : OutputChannel) (payload : OutputPayload)
-    (proj : OutputProjection) (legacy : SlotPatch)
+    (proj : OutputProjection) (ordinary : SlotPatch)
     (hvalid : validate channel payload proj = .ok ())
-    (hmem : legacy ∈ patches)
-    (hslot : sameSlot noteId channel legacy = true)
-    (hnonOut : legacy.schema ≠ .modelOutputV1) :
+    (hmem : ordinary ∈ patches)
+    (hslot : sameSlot noteId channel ordinary = true)
+    (hnonOut : ordinary.schema ≠ .modelOutputV1) :
     canReplace old .modelOutputV1 = false ∧
       canReplace .modelOutputV1 new = false ∧
       putProjection digest patches newPatchId noteId channel payload proj =
-        .error .legacyPinRequiresExplicitRemoval :=
+        .error .ordinaryPinRequiresExplicitRemoval :=
   ⟨replacePin_rejects_modelOutput_target old,
    replacePin_rejects_modelOutput_source new,
    putProjection_rejects_non_output_existing digest patches newPatchId noteId channel payload proj
-     hvalid legacy hmem hslot hnonOut⟩
+     hvalid ordinary hmem hslot hnonOut⟩
 
 theorem stale_feature_rejected (digest : OutputBase → String) (channel : OutputChannel)
     (pin : OutputPin) (proj : OutputProjection) (reference : OutputBase) (tolerance : Coord)

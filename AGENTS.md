@@ -20,7 +20,7 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 
 ```bash
 lake build            # 281 jobs，0 warning
-lake exe neume_core   # All 624 NeumeCore checks passed
+lake exe neume_core   # All 620 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -90,12 +90,12 @@ L4–L6 在 `NeumeCore/SVS/`；定义与证明同目录，模块检查集中在 
 `PhonologyRef.resolve` 四级失败（未知 unit / member 越界 / 音素缺失 / 下标越界）必须**返回原 ref**
 并让上层显式降级，不允许"就近选一个"式的静默纠错（`resolve_*` 系列定理）。
 
-### H9 pin 身份只钉输入事实
-`Pin<S>` 的底料只含 `track` / `note` / `note_tick`：改词、换声库、改音高、拖动都**不**让它失效；
-track/note 身份变化必然失效。`Pin<Co<S,Ph>>` 额外钉 unit、组内歌词/音素与词典 digest。
+### H9 普通 Pin 按载荷决定身份，模型输出另行取证
+`scoreRegionV1` 只含轨道、音符身份与 `note_tick` 约定；不把歌词、声库、音高或位置塞入该底料。
+`phonemeCorrespondenceV1` 另钉分组与词典事实。`modelOutputV1` 从原始输出投影签名，容差不替代摘要校验。详见 [存量审计](docs/PIN_AUDIT.md)。
 
-### H10 世代只升不降
-`GenerationPolicy.canReplace`（`Pin.canReplace`）拒绝一切世代降级；`modelOutputV1` 与普通 pin **双向**隔离；任何 v2 schema 都禁止回落 legacy。
+### H10 普通意图与模型输出双向隔离
+`Pin.canReplace` 仅允许普通意图之间替换；涉及模型输出的一律拒绝，输出写入必须经专门编辑器。
 
 ### H11 输出级联保留上游
 `OutputPipeline` 下游失败时，上游已成功的投影必须保留（不是整体回滚），否则用户会失去已完成的工作。
@@ -122,7 +122,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 624 个场景，在你的实现上必须全部给出同样结果。**
+判据只有一条：**`*Checks.lean` 里的 620 个场景，在你的实现上必须全部给出同样结果。**
 
 ## 5. 非目标（不要塞进内核）
 
@@ -136,7 +136,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：把 624 条检查抄成目标语言的测试。不要先写实现再补测试。
+1. **先跑通验收**：把 620 条检查抄成目标语言的测试。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。

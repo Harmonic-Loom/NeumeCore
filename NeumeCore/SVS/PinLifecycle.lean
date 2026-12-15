@@ -28,7 +28,6 @@ namespace PinLifecycle
 
 /-- 持久化底料（除 `modelOutputV1` 外均可由输入事实纯推导）。 -/
 inductive PinBase where
-  | pinInputV1 (base : PinInputV1)
   | scoreRegionV1 (base : ScoreRegionV1)
   | phonemeCorrespondenceV1 (base : PhonemeCorrespondenceV1)
   deriving Repr, DecidableEq
@@ -36,7 +35,6 @@ inductive PinBase where
 namespace PinBase
 
 def schema : PinBase → BaseSchema
-  | .pinInputV1 _ => .pinInputV1
   | .scoreRegionV1 _ => .scoreRegionV1
   | .phonemeCorrespondenceV1 _ => .phonemeCorrespondenceV1
 
@@ -44,6 +42,7 @@ end PinBase
 
 /-- D4 生命周期各阶段的 tagged error。 -/
 inductive LifecycleError where
+  | descriptorMismatch (schema : PayloadSchema)
   | unknownNote (noteId : ElemId)
   | unknownTrack (trackId : TrackId)
   | channelPayloadMismatch (channel : PinChannel) (schema : PayloadSchema)
@@ -53,14 +52,11 @@ inductive LifecycleError where
   | segmentRefMismatch (noteId : ElemId) (ref : SegmentRef)
   | phonemeIndexOutOfRange (index len : Nat)
   | invalidDurationValue (durationTick : Int)
-  | invalidDurationIndex (index : Int)
   | baseChanged
   | identityUnavailable
-  | pinSchemaDowngrade (oldSchema newSchema : PayloadSchema)
+  | outputBoundaryViolation (oldSchema newSchema : PayloadSchema)
   | patchNotAlive (patchId : String)
   | ambiguousOutputPins (channel : PinChannel) (noteId : ElemId)
-  | unsupportedPinSchema (schema : PayloadSchema)
-  | missingPinLowering
   | missingPinSemantics
   | pinBaseSchemaMismatch (expected actual : BaseSchema)
   | stalePin (expected current : NodeId)
@@ -83,13 +79,10 @@ def outputMatchesPinChannel : PinChannel → Output.OutputChannel → Bool
 def describePayload (channel : PinChannel) (payload : PinPayload) :
     Except LifecycleError Descriptor :=
   match channel, payload with
-  | .pitch, .pitchPointsV1 _ => .ok (describe .pitchPointsV1)
-  | .pitch, .pitchCurveV1 _ => .ok (describe .pitchCurveV1)
   | .pitch, .scorePitchV2 _ => .ok (describe .scorePitchV2)
   | .pitchOffset, .pitchOffsetV2 _ => .ok (describe .pitchOffsetV2)
   | .pitch, .pitchCurveV2 _ => .ok (describe .pitchCurveV2)
   | .pitch, .modelOutputV1 .pitch (.pitch _) _ => .ok (describe .modelOutputV1)
-  | .duration, .phonemeDurationV1 _ => .ok (describe .phonemeDurationV1)
   | .duration, .phonemeDurationV2 _ => .ok (describe .phonemeDurationV2)
   | .duration, .modelOutputV1 .duration (.duration _) none => .ok (describe .modelOutputV1)
   | _, _ => .error (.channelPayloadMismatch channel payload.schema)
@@ -155,13 +148,6 @@ def deriveBase (trackId : TrackId) (notes : List PinNote)
               .ok (.phonemeCorrespondenceV1
                 (derivePhonemeCorrespondenceV1 trackId note membership unitMembers phonologyDigest))
           | _, _ => .error (.unknownNote noteId)
-  | .pinInputV1 =>
-      let memberships := membershipsOf notes
-      match findNote notes noteId, findMembership memberships noteId with
-      | some note, some membership =>
-          let head := (findNote notes membership.headId).getD note
-          .ok (.pinInputV1 (derivePinInputV1 voicebankDigest note membership head))
-      | _, _ => .error (.unknownNote noteId)
 
 /-- 挂载期底料入口：传入显式 `:base` 时校验 schema 必须与 `desc.baseSchema` 一致。 -/
 def mountBase (trackId : TrackId) (notes : List PinNote)
@@ -200,22 +186,10 @@ def checkDurationV2Values {Ph : Type} (noteId : ElemId) (membership : Membership
       else
         .error (.phonemeIndexOutOfRange v.segment.index seq.length)
 
-def checkDurationV1Indices {Ph : Type} (seq : List Ph) :
-    List (Int × Int) → Except LifecycleError Unit
-  | [] => .ok ()
-  | (idx, _) :: rest =>
-      if idx < 0 then
-        .error (.invalidDurationIndex idx)
-      else if idx.toNat < seq.length then
-        checkDurationV1Indices seq rest
-      else
-        .error (.phonemeIndexOutOfRange idx.toNat seq.length)
-
 /-- 全 schema 可表达性判定（严格对照 `PitchPin.expressible?/4` 与 `DurationPin.expressible?/4`）。 -/
 def expressible {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes Ph)
     (noteId : ElemId) (payload : PinPayload) : Except LifecycleError Unit :=
   match payload with
-  | .pitchPointsV1 _ | .pitchCurveV1 _ => .ok ()
   | .scorePitchV2 values | .pitchOffsetV2 values =>
       match findNote notes noteId with
       | none => .error (.unknownNote noteId)
@@ -236,10 +210,6 @@ def expressible {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes 
           match notePhonemes noteId with
           | none => .error (.unknownNote noteId)
           | some seq => checkDurationV2Values noteId membership seq values
-  | .phonemeDurationV1 entries =>
-      match notePhonemes noteId with
-      | none => .error (.unknownNote noteId)
-      | some seq => checkDurationV1Indices seq entries
   | .modelOutputV1 .. => .error .outputExtractionRequired
 
 /-- 组归属漂移后的机械重写（仅 `phoneme_duration_v2` 支持，对照 `DurationPin.redirect/4`）。 -/
@@ -264,7 +234,7 @@ def expressibleOrRedirect {Ph : Type} (notes : List PinNote) (notePhonemes : Not
     (redirectPayload notes noteId) payload
 
 -- ============================================================
--- 5. Lowering（`Neume.Pin.Lower`）与 `loweredPins` 回退规则
+-- 5. Lowering（`Neume.Pin.Lower`）
 -- ============================================================
 
 inductive FrameIntent where
@@ -312,10 +282,17 @@ structure ResolvedPin where
   payload : PinPayload
   deriving Repr, DecidableEq
 
+structure LoweredCurvePoint where
+  tick : Int
+  value : Coord
+  handleLeft : Option (Int × Coord) := none
+  handleRight : Option (Int × Coord) := none
+  deriving Repr, DecidableEq
+
 inductive LoweredPayload where
   | pitchPoints (points : List (Int × Coord))
   | pitchOffsets (points : List (Int × Coord))
-  | pitchCurve (points : List CurvePointV1)
+  | pitchCurve (points : List LoweredCurvePoint)
   | phonemeDuration (durations : List (Int × Int))
   | modelOutput (pin : Output.OutputPin)
   deriving Repr, DecidableEq
@@ -359,14 +336,11 @@ def lowerDurationV2Values (noteId : ElemId) (membership : Membership) :
 def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : ResolvedPin) :
     Except LifecycleError LoweredPayload :=
   if pin.descriptor.payloadSchema ≠ pin.payload.schema then
-    .error (.unsupportedPinSchema pin.descriptor.payloadSchema)
+    .error (.descriptorMismatch pin.descriptor.payloadSchema)
   else
     match pin.payload with
     | .modelOutputV1 channel payload feature =>
         .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature⟩)
-    | .pitchPointsV1 pts => .ok (.pitchPoints pts)
-    | .pitchCurveV1 pts => .ok (.pitchCurve pts)
-    | .phonemeDurationV1 durs => .ok (.phonemeDuration durs)
     | .scorePitchV2 values =>
         match findNote notes pin.noteId with
         | none => .error (.unknownNote pin.noteId)
@@ -425,30 +399,6 @@ def lowerAux (notes : List PinNote) (memberships : List Membership)
 def lower (resolved : List ResolvedPin) (notes : List PinNote) :
     Except LifecycleError LoweredPins :=
   lowerAux notes (membershipsOf notes) {} resolved
-
-/-- runtime 能力标志（`lower_pins/4` 与兼容入口 `checked_pins/1`）。 -/
-structure RuntimeCapabilities where
-  hasLowerPins : Bool := true
-  hasCheckedPins : Bool := true
-  deriving Repr, DecidableEq
-
-/-- 严格对照 `Editor.lowered_pins/2` 的回退决策矩阵。 -/
-def loweredPins (caps : RuntimeCapabilities) (notes : List PinNote)
-    (resolved : List ResolvedPin) (legacyChecked : LoweredPins) :
-    Except LifecycleError LoweredPins :=
-  if caps.hasLowerPins then
-    lower resolved notes
-  else
-    let schemas := resolved.map (fun r => r.descriptor.payloadSchema)
-    if fallbackAllowed schemas then
-      if caps.hasCheckedPins then
-        .ok legacyChecked
-      else
-        .error .missingPinLowering
-    else
-      match schemas.find? (fun s => decide (payloadGeneration s ≠ 1)) with
-      | some bad => .error (.unsupportedPinSchema bad)
-      | none => .error .missingPinLowering
 
 -- ============================================================
 -- 6. `Identity.adjudicate` 与三阶段 `Editor.check`
@@ -579,9 +529,9 @@ inductive CheckOutcome where
    并将 `.pin` 与 `.probe` 冲突在同一界面聚合；
 3. Stage 3（模型 probe + `Identity.adjudicate`）：两者全空方可通过。
 -/
-def checkedProbeStages (digest : PinBase → String) (caps : RuntimeCapabilities)
+def checkedProbeStages (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
-    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (probe : ProbeInput)
     (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
     (extras : SvsExtras := {}) :
     Generic.CheckPipeline (List ResolvedPin) LoweredPins CheckIssue LifecycleError where
@@ -596,29 +546,29 @@ def checkedProbeStages (digest : PinBase → String) (caps : RuntimeCapabilities
           channel := p.pinChannel?
           reason := .staticTransportFailed (.discarded "unaligned") }
   resolve _ := resolvePins trackId patches extras
-  lower resolved := loweredPins caps notes resolved legacyChecked
+  lower resolved := lower resolved notes
   lowerIssue err := { stage := .pin, trackId := trackId, reason := err }
   identityIssues _ := adjudicate digest trackId notes voicebankDigest phonologyDigest patches extras
   modelIssues _ := probe.modelErrors.map fun msg =>
     { stage := .model, trackId := trackId, reason := .modelProbeFailed msg }
 
 /-- 公共编排的 SVS 实例；外部返回类型与原入口保持不变。 -/
-def checkedProbe (digest : PinBase → String) (caps : RuntimeCapabilities)
+def checkedProbe (digest : PinBase → String)
     (trackId : TrackId) (notes : List PinNote) (voicebankDigest phonologyDigest : Option String)
-    (patches : List SvsPatch) (legacyChecked : LoweredPins) (probe : ProbeInput)
+    (patches : List SvsPatch) (probe : ProbeInput)
     (space : Space ElemId := { ids := [], seen := [], version := 0, baseVersion := 0, log := [] })
     (extras : SvsExtras := {}) :
     CheckOutcome :=
   (Generic.runCheckPipeline
-    (checkedProbeStages digest caps trackId notes voicebankDigest phonologyDigest
-      patches legacyChecked probe space extras)).fold CheckOutcome.passed CheckOutcome.failed
+    (checkedProbeStages digest trackId notes voicebankDigest phonologyDigest
+      patches probe space extras)).fold CheckOutcome.passed CheckOutcome.failed
 
 /-- 直接读取统一 `SvsTrack` 的三阶段检查入口。 -/
-def checkedProbeTrack (digest : PinBase → String) (caps : RuntimeCapabilities)
+def checkedProbeTrack (digest : PinBase → String)
     (track : SvsTrack) (voicebankDigest phonologyDigest : Option String)
-    (legacyChecked : LoweredPins) (probe : ProbeInput) : CheckOutcome :=
-  checkedProbe digest caps track.id track.notes voicebankDigest phonologyDigest
-    track.patches legacyChecked probe track.space track.extras
+    (probe : ProbeInput) : CheckOutcome :=
+  checkedProbe digest track.id track.notes voicebankDigest phonologyDigest
+    track.patches probe track.space track.extras
 
 -- ============================================================
 -- 7. `planRepatch` / `runRepatch`、`replacePin` 与 History 衔接
@@ -730,7 +680,7 @@ def runRepatch {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
 /--
 显式替换/升级 pin（对照 `Editor.replace_pin/4`）：
 - 拒绝以 `modelOutputV1` 为源或目标；
-- 拒绝跨世代降级（`v2 → legacy`）；
+- 普通替换不跨越模型输出边界；
 - 校验 `expressible` 并现场重签底料；
 - 通过 `Command.repatchPatches` 落一条历史边（undo 一步还原）。
 -/
@@ -760,7 +710,7 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
                       if newDesc.payloadSchema == .modelOutputV1 then
                         .error .outputExtractionRequired
                       else
-                        .error (.pinSchemaDowngrade oldDesc.payloadSchema newDesc.payloadSchema)
+                        .error (.outputBoundaryViolation oldDesc.payloadSchema newDesc.payloadSchema)
                     else
                       match expressible (SvsTrack.notes track) notePhonemes oldPatch.noteId newPayload with
                       | .error err => .error err

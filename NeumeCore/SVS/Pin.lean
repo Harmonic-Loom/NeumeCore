@@ -23,11 +23,8 @@ inductive Carrier where
   | modelOutput
   deriving Repr, DecidableEq
 
-/-- 迁移期全部 payload schema；世代 1 为 legacy，世代 2 为 v2，世代 3 为模型输出。 -/
+/-- 结构化意图与模型输出的载荷类型。 -/
 inductive PayloadSchema where
-  | pitchPointsV1
-  | pitchCurveV1
-  | phonemeDurationV1
   | scorePitchV2
   | pitchOffsetV2
   | phonemeDurationV2
@@ -37,7 +34,6 @@ inductive PayloadSchema where
 
 /-- 持久化底料 schema。 -/
 inductive BaseSchema where
-  | pinInputV1
   | scoreRegionV1
   | phonemeCorrespondenceV1
   | modelOutputBaseV1
@@ -52,56 +48,22 @@ structure Descriptor where
 
 /-- 严格对照 `Neume.Pin.Schema` 的 payload → base/carrier 分派。 -/
 def describe : PayloadSchema → Descriptor
-  | .pitchPointsV1 => ⟨.pitchPointsV1, .pinInputV1, .score⟩
-  | .pitchCurveV1 => ⟨.pitchCurveV1, .pinInputV1, .score⟩
-  | .phonemeDurationV1 => ⟨.phonemeDurationV1, .pinInputV1, .correspondence⟩
   | .scorePitchV2 => ⟨.scorePitchV2, .scoreRegionV1, .score⟩
   | .pitchOffsetV2 => ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩
   | .phonemeDurationV2 => ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩
   | .pitchCurveV2 => ⟨.pitchCurveV2, .scoreRegionV1, .score⟩
   | .modelOutputV1 => ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩
 
-/-- payload 世代：1 = legacy，2 = v2，3 = model_output_v1（对照 `Neume.Pin.Schema.payload_generation/1`）。 -/
-def payloadGeneration : PayloadSchema → Nat
-  | .pitchPointsV1 | .pitchCurveV1 | .phonemeDurationV1 => 1
-  | .scorePitchV2 | .pitchOffsetV2 | .phonemeDurationV2 | .pitchCurveV2 => 2
-  | .modelOutputV1 => 3
-
-/-- `replace_pin` 准入判定：
-1. 拒绝跨世代降级（含 `modelOutputV1 → legacy/v2`）；
-2. 拒绝以 `modelOutputV1` 为目标（`modelOutputV1` 底料必须由模型提取，
-   `PitchPin.base` / `DurationPin.base` 对其返回 `:output_extraction_required`）。
-因此 `replace_pin` 对 `modelOutputV1` 形成完全隔离，只在 legacy/v2 之间同世代替换或升级。 -/
-abbrev pinGenerationPolicy : Generic.GenerationPolicy PayloadSchema where
-  generation := payloadGeneration
-  isolatedTarget := fun schema => schema == .modelOutputV1
-
 def canReplace (old new : PayloadSchema) : Bool :=
-  pinGenerationPolicy.canReplace old new
+  old != .modelOutputV1 && new != .modelOutputV1
 
 /-- 仅 duration 的可表达性需要 probe 物化音素序列；纯 score pin 不需要。 -/
 def requiresProbe : PayloadSchema → Bool
-  | .phonemeDurationV1 | .phonemeDurationV2 => true
+  | .phonemeDurationV2 => true
   | _ => false
 
 def batchRequiresProbe (schemas : List PayloadSchema) : Bool :=
   schemas.any requiresProbe
-
-def fallbackAllowed (schemas : List PayloadSchema) : Bool :=
-  schemas.all (fun schema => decide (payloadGeneration schema = 1))
-
-inductive PinError where
-  | unsupportedPinSchema (schema : PayloadSchema)
-  deriving Repr, DecidableEq
-
-/-- legacy `checked_pins` 回退入口：遇到任一非 legacy schema 立即 loud error。 -/
-def legacyFallback : List PayloadSchema → Except PinError Unit
-  | [] => .ok ()
-  | schema :: rest =>
-      if payloadGeneration schema = 1 then
-        legacyFallback rest
-      else
-        .error (.unsupportedPinSchema schema)
 
 /-- 乐谱输入事实；只有部分字段进入特定 carrier 的底料。 -/
 structure PinNote where
@@ -128,36 +90,6 @@ def deriveScoreRegionV1 (trackId : TrackId) (note : PinNote) : ScoreRegionV1 :=
   { trackId := trackId
     noteId := note.id
     coordinates := noteTickCoordinates }
-
-/-- legacy 的组身份：续音携带组头输入事实，而非自身歌词/显式音素。 -/
-inductive PinGroupIdentity where
-  | head
-  | continuation
-      (headId : ElemId)
-      (headLyric : Option String)
-      (headPhonemes : Option (List (String × String)))
-  deriving Repr, DecidableEq
-
-structure PinInputV1 where
-  voicebank : Option String
-  lyric : Option String
-  phonemes : Option (List (String × String))
-  group : PinGroupIdentity
-  deriving Repr, DecidableEq
-
-/-- legacy 输入事实底料；调用方提供当前 membership 对应的组头音符。 -/
-def derivePinInputV1 (voicebank : Option String) (note : PinNote)
-    (membership : Membership) (head : PinNote) : PinInputV1 :=
-  if membership.isContinuation then
-    { voicebank := voicebank
-      lyric := none
-      phonemes := none
-      group := .continuation membership.headId head.lyric head.explicitPhonemes }
-  else
-    { voicebank := voicebank
-      lyric := note.lyric
-      phonemes := note.explicitPhonemes
-      group := .head }
 
 /-- correspondence 的全组成员事实；绝对 tick、音高与 melisma 原始旗标均不进入。 -/
 structure GroupFact where
