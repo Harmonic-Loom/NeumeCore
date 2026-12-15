@@ -2,7 +2,7 @@
 
 **已直接退役三种旧载荷，不设迁移器。** 普通意图与模型输出互相隔离，底料名称中的 V1 不代表旧载荷。
 
-## 按读写路径盘点
+## 当前支持范围
 
 | 持久载荷 | 身份依据 | 当前用途与处理结论 |
 | --- | --- | --- |
@@ -17,10 +17,11 @@
 ## 审计入口
 
 - [Pin](../NeumeCore/SVS/Pin.lean)：`describe` 选择底料，`canReplace` 只允许普通意图之间替换。
-- [PinLifecycle](../NeumeCore/SVS/PinLifecycle.lean)：检查 `describePayload`、`deriveBase`、`inspectSupport`、`adjudicateOne`、`lower`、`replacePin`。模型输出跳过普通裁决，不是跳过全部检查。
-- [OutputCore](../NeumeCore/SVS/OutputCore.lean) 与 [Output](../NeumeCore/SVS/Output.lean)：`checkPinOutput`、`outputPut`、`outputRepatch` 分别负责现场判定、写入和主动重挂。
+- [PinLifecycle](../NeumeCore/SVS/PinLifecycle.lean)：检查 `describePayload`、`deriveBase`、`inspectSupport`、`adjudicateOne`、`lower`、`replacePin`。`inspectSupport` 已经由 `Generic.Anchor` 的 `scoreRegionInterpreter` / `phonemeCorrespondenceInterpreter` 求值；模型输出跳过普通裁决，不是跳过全部检查。
+- [OutputCore](../NeumeCore/SVS/OutputCore.lean) 与 [Output](../NeumeCore/SVS/Output.lean)：`checkPinOutput`（已经由 `modelOutputInterpreter` 求值）、`outputPut`、`outputRepatch` 分别负责现场判定、写入和主动重挂。
 - [PinTransfer](../NeumeCore/SVS/PinTransfer.lean)：`prepare` 只为受支持的载荷规划移植。能重访不代表能移植；也不意味着需要转换原件。
+- [Generic/Anchor](../NeumeCore/Generic/Anchor.lean)：版本化捕获描述、纯解析、运行时闭包与有序证据组合；[锚点架构](GENERIC_ARCHITECTURE.md) 说明 SVS 如何持久化 `baseDigest` 和 `anchorVersion`，恢复时按原版本解析。
 
 ## 退役边界
 
-未保留旧格式导入和同代替换；现有格式仍支持历史重放。`canReplace` 只表达领域隔离，不代替通道、身份与可表达性校验。
+没有旧格式导入路径；现有格式仍支持历史重放。`canReplace` 只表达领域隔离，不代替通道、身份与可表达性校验。

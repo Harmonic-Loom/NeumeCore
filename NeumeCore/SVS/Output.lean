@@ -60,13 +60,15 @@ structure SlotPatch where
   baseDigest : String
   payload : Option OutputPayload
   feature : Option (OutputBase × Coord) := none
+  anchorVersion : Nat := outputAnchorVersion
   deriving Repr, DecidableEq
 
 def SlotPatch.toOutputPin (patch : SlotPatch) : Except OutputEditorError (ElemId × OutputPin) := do
   if patch.schema != .modelOutputV1 then throw .ordinaryPinRequiresExplicitRemoval
   let some payload := patch.payload | throw (.outputPinNotFound patch.id)
   return (patch.noteId, { patchId := some patch.id, channel := patch.channel,
-                          baseDigest := patch.baseDigest, payload := payload, feature := patch.feature })
+                          baseDigest := patch.baseDigest, payload := payload, feature := patch.feature,
+                          anchorVersion := patch.anchorVersion })
 
 inductive OutputRepatchStatus where
   | repatched
@@ -136,6 +138,7 @@ def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
               channel := channel
               schema := .modelOutputV1
               baseDigest := observed
+              anchorVersion := outputAnchorVersion
               payload := some payload
               feature := tolerance.map (fun value => (proj.base, value)) }
           .ok (kept ++ [fresh])

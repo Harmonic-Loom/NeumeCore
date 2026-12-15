@@ -1,4 +1,5 @@
 import NeumeCore.Generic.PinBinding
+import NeumeCore.Generic.Anchor
 import NeumeCore.Temporal.Warp
 import NeumeCore.SVS.Pin
 
@@ -85,6 +86,7 @@ inductive OutputConflictReason where
   | invalidOutputPitchPoints
   | invalidOutputValues
   | modelFailed (reason : String)
+  | anchorResolutionFailed (reason : Generic.Anchor.Error)
   deriving Repr, DecidableEq
 
 inductive OutputEntryKind where
@@ -101,6 +103,8 @@ structure OutputEntry where
   reason : OutputConflictReason
   deriving Repr, DecidableEq
 
+def outputAnchorVersion : Nat := 1
+
 /-- 参与 `merge` 的输出型 pin 记录。 -/
 structure OutputPin where
   patchId : Option String
@@ -108,6 +112,7 @@ structure OutputPin where
   baseDigest : String
   payload : OutputPayload
   feature : Option (OutputBase × Coord) := none
+  anchorVersion : Nat := outputAnchorVersion
   deriving Repr, DecidableEq
 
 structure RenderContext where
@@ -404,14 +409,78 @@ def checkOutput (channel : OutputChannel) (payload : OutputPayload) (proj : Outp
   | .rejected _ reason => .error reason
   | _ => .error .baseChanged
 
+def outputAnchorKey : String := "svs.modelOutputBaseV1"
+
+structure OutputAnchorCapture where
+  expected : String
+  feature : Option (OutputBase × Coord) := none
+  deriving Repr, DecidableEq
+
+structure OutputAnchorContext where
+  packetChannel : OutputChannel
+  pinChannel : OutputChannel
+  payload : OutputPayload
+  projection : OutputProjection
+  warp : Warp
+
+abbrev OutputAnchorEvidence :=
+  Generic.PinBinding.Evidence OutputChannel String OutputConflictReason
+
+def validateOutputCapture (capture : OutputAnchorCapture) : Except String Unit := do
+  if let some (reference, tolerance) := capture.feature then
+    if tolerance < 0 then throw "negative tolerance"
+    if reference.channel != .pitch then throw "unsupported feature channel"
+    let .pitch values := reference.values | throw "invalid feature values"
+    if values.isEmpty || reference.endFrame - reference.startFrame != Int.ofNat values.length then
+      throw "invalid feature extent"
+
+def modelOutputInterpreter (digest : OutputBase → String) :
+    Generic.Anchor.Interpreter OutputAnchorCapture OutputAnchorContext OutputAnchorEvidence where
+  key := outputAnchorKey
+  version := outputAnchorVersion
+  validate := validateOutputCapture
+  evaluate := fun capture context =>
+    let accepts := match capture.feature with
+      | none => Generic.PinBinding.exactSupport
+      | some (reference, tolerance) => fun expected _ =>
+          context.pinChannel == context.packetChannel &&
+          context.packetChannel == .pitch &&
+          digest reference == expected &&
+          acceptsFrames reference context.projection.base tolerance context.warp
+    Generic.PinBinding.inspectAligned context.packetChannel context.packetChannel
+      capture.expected (digest context.projection.base) accepts
+      (fun _ => validate context.packetChannel context.payload context.projection)
+
+def outputAnchorRegistry (digest : OutputBase → String) :
+    List (Generic.Anchor.Interpreter OutputAnchorCapture OutputAnchorContext OutputAnchorEvidence) :=
+  [modelOutputInterpreter digest]
+
+/-- 模型输出底料的版本化锚求值；解析失败与特征变化保持可区分。 -/
+def evaluateOutputAnchor (digest : OutputBase → String) (channel : OutputChannel)
+    (pin : OutputPin) (proj : OutputProjection) (warp : Warp := .identity) :
+    Except Generic.Anchor.Error OutputAnchorEvidence := do
+  let saved : Generic.Anchor.Description OutputAnchorCapture :=
+    { interpreter := outputAnchorKey
+      version := pin.anchorVersion
+      capture := { expected := pin.baseDigest, feature := pin.feature } }
+  let closure ← Generic.Anchor.bind (outputAnchorRegistry digest) saved
+  return closure.run
+    { packetChannel := channel
+      pinChannel := pin.channel
+      payload := pin.payload
+      projection := proj
+      warp := warp }
+
 def checkPinOutput (digest : OutputBase → String) (channel : OutputChannel)
-    (pin : OutputPin) (proj : OutputProjection) (warp : Warp := .identity) : Except OutputConflictReason Unit :=
-  let accepts := match pin.feature with
-    | none => Generic.PinBinding.exactSupport
-    | some (reference, tolerance) => fun expected _ =>
-        pin.channel == channel && channel == .pitch && digest reference == expected &&
-          acceptsFrames reference proj.base tolerance warp
-  checkOutput channel pin.payload proj pin.baseDigest (digest proj.base) accepts
+    (pin : OutputPin) (proj : OutputProjection) (warp : Warp := .identity) :
+    Except OutputConflictReason Unit :=
+  match evaluateOutputAnchor digest channel pin proj warp with
+  | .error reason => .error (.anchorResolutionFailed reason)
+  | .ok evidence =>
+      match evidence with
+      | .matched .. => .ok ()
+      | .rejected _ reason => .error reason
+      | _ => .error .baseChanged
 
 def mergeLoop (context : RenderContext) (digest : OutputBase → String) (upstreamClean : Bool)
     (projs : ProjectionTable) (acc : OutputPacket) :

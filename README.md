@@ -14,6 +14,7 @@
 | 查术语（patch / pin / melisma / repatch…） | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 | 想知道哪些规则值得保留、曲线究竟跟什么走 | [语义资产盘点与形状锚定](docs/SEMANTIC_AUDIT.md)（评审） |
 | 了解创作历史与 Pin 提交接口变更 | [ADR-001：保存创作操作](docs/ADR-001-EDITING.md) |
+| 查看锚点闭包协议与实例边界 | [锚点架构](docs/GENERIC_ARCHITECTURE.md) |
 | 想知道它从哪来、模块怎么对应 | [docs/PROVENANCE.md](docs/PROVENANCE.md) |
 | 想读技术长文 | [docs/ARTICLE.md](docs/ARTICLE.md) |
 | 想了解公共协议与不同领域实现 | [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md) |
@@ -32,7 +33,7 @@
 10. **轻量纯状态机三件套（`RuntimeSpec`）**：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 `solo`/`mute` 路由矩阵，以及 `GlobalsGate` 无短路门禁与 `TrackGlobals` 合并/无壳清理；
 11. **跨层手势降级联动（`Gestures`）**：`SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、原生 `Transport` 重定向被吸收 pin 并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）、`DragNoteAcrossTracks`（内容复制、清除 melisma 旗标、源 pin 守恒进墓地且零迁移）。三类手势编译为标准 `SvsCommand.batch`，复用统一 `SvsHistory` 单边提交/一步 undo。
 
-此外，`Generic/` 提供不依赖 SVS 类型的通用编排与内容寻址缓存：`Artifact`（候选/已验证产物门禁）、`StageGraph`（多阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值）、`CheckEngine`（两阶段检查引擎）、`GenerationPolicy`（模型输出隔离）与 `ContentCache`（纯函数 dehydrate/hydrate 与逐阶段缓存复用）。
+此外，`Generic/` 提供不依赖 SVS 类型的通用编排与内容寻址缓存：`Artifact`（候选/已验证产物门禁）、`StageGraph`（多阶段链）、`DependencyGraph.evaluateAll`（单遍拓扑求值）、`CheckEngine`（两阶段检查引擎）与 `Anchor`（版本化捕获、运行时闭包与有序证据组合）；`Instances/GridAnchor` 用二维特征通道检验同一公共协议。
 
 整个工程**零外部 Lean 依赖**（无 Mathlib），全部核心定理经 `#print axioms` 核验仅依赖 Lean 标准公理 `[propext, Classical.choice, Quot.sound]`，无 `sorry` / `admit` / 自定义 `axiom`。
 
@@ -63,7 +64,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **620 项检查**（含 5 项 Pin 提交边界回归及 70 项 Pin 移植与标注实验）：
+可执行程序运行 **667 项检查**（含 5 项 Pin 提交边界回归及 70 项 Pin 移植与标注实验）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -74,10 +75,12 @@ lake exe neume_core
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **18 项** Neume D4 pin carrier 生存矩阵、输出隔离与 probe（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
-- **32 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）； `projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测。
+- **33 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）； `projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测。
 - **70 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
 - **17 项** New Pin 核心检查，普通 Pin 的 probe 与点列移植共用 `inspectSupport`（`PinBindingChecks.lean`）：缓存过期不等于意图失效；对齐歧义保留候选；`inspectScope` 按输入顺序保留全部证据，区分单笔阻断与联合冲突。`explain` 保留新旧产物键及绑定证据，`review` 只投影裁决与过期标志。
-- **32 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚和容差。`RenderContext.frameWarp` 仅用于本次渲染，不随工程保存；恢复后由宿主提供，自动生成不得调用 `outputRepatch` 刷新锚。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝。
+- **25 项** 公共锚点闭包（`AnchorChecks.lean`）：同一 `bind` 入口的结构引用与局部特征求值、解释器缺失/重复注册/版本不支持/捕获非法、描述数据穿过历史快照/恢复/撤销/重做、`AllOf`/`AnyOf` 全量有序证据与 `Guarded` 强制门禁。
+- **18 项** 二维特征通道盲测（`GridAnchorChecks.lean`，只依赖 `Generic/Anchor` 与 `Generic/PinBinding`）：4×4 有理数矩阵中心 2×2 选区、半径 1 邻域、容差 1 对 10→11→12、唯一/歧义整格平移、缺解释器/缺对齐证据、恢复与创作引用；不调用 SVS 音符、音素或 pitch 构造器。
+- **35 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚、解释器版本和容差；不支持的版本不能回退到当前解释器。`RenderContext.frameWarp` 仅用于本次渲染，不随工程保存；恢复后由宿主提供，自动生成不得调用 `outputRepatch` 刷新锚。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝。
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
 - **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、
@@ -89,7 +92,7 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **93 个 `.lean` 文件**，包含 **496 条公开定理**（含私有辅助引理共 **684 条**）。
+当前共 **98 个 `.lean` 文件**，包含 **507 条公开定理**（含私有辅助引理共 **695 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
@@ -123,6 +126,16 @@ lake exe neume_core
 - `Generic/ComputationView`：将上下文投影为节点事实，自动比较事实差异并复用 DAG 保持定理；
   宿主需证明计算经过投影分解，才能继承保持结论。计算依赖与意图适用性独立，
   `Instances/ComputationExamples` 用 score 与 body 两种实例检验，不规定模型阶段。
+- `Generic/Anchor`：持久化描述只含解释器身份、语义版本、不可变捕获和策略参数；`resolve` 精确匹配
+  `(key, version)`，`bind` 在实例边界校验捕获并产出等待显式上下文的 `Closure`。解释器缺失、版本
+  不支持、捕获非法是与领域证据分离的三种解析错误。`Condition` 的 `AllOf`/`AnyOf` 按先序保留全部
+  子证据，失败摘要优先级固定为歧义 > 缺失 > 拒绝 > 需重绑；`Gate` 只允许叶子与合取，`Guarded`
+  的强制门禁在类型上不能包含 `AnyOf`，也不能被替代条件绕过。
+  含私有辅助引理的契约见 [AnchorLaws.lean](NeumeCore/Generic/AnchorLaws.lean)。
+- `Instances/GridAnchor`：给定有理数矩阵、2×2 选区与半径 1 上下文，捕获原始邻域并按逐格绝对差容差
+  判定；只接受宿主提供的整格平移证据，唯一成功候选返回映射位置，多个不同成功位置报告歧义。
+  捕获数据随历史保存，求值不改写锚；创作引用不是计算输入。规格见
+  [锚点架构](docs/GENERIC_ARCHITECTURE.md)，它是通用协议的一个领域实例，不是 SVS 的第二条生命周期。
 
 设计边界、证明前提和后续迁移见 [公共架构说明](docs/GENERIC_ARCHITECTURE.md)。
 
@@ -185,7 +198,7 @@ lake exe neume_core
 保留两种引用原语：结构引用和生成特征引用。两者共用证据判定，但底料按载荷选择。见 [Pin 存量审计](docs/PIN_AUDIT.md)。
 
 - [Pin.lean](<NeumeCore/SVS/Pin.lean>) & [PinLaws.lean](<NeumeCore/SVS/PinLaws.lean>)（19 条公开定理）：
-  - `Carrier` / `PayloadSchema` / `BaseSchema` / `Descriptor` 覆盖 普通 与 model output；`modelOutputV1` 不含 seed/backend/Pure-FP 等执行身份。
+  - `Carrier` / `PayloadSchema` / `BaseSchema` / `Descriptor` 覆盖 普通意图与 model output；`modelOutputV1` 不含 seed/backend/Pure-FP 等执行身份。
   - `scoreRegionV1` 只钉轨道、音符身份与 `note_tick` 坐标约定；`phonemeCorrespondenceV1` 另检查分组与语音学事实。这两条不是 模型输出的通用规则。
   - `canReplace` 双向隔离模型输出，纯乐谱批次无需物化音素。
   - `lowerPitchV2` 精确平移 offset 并保持 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
@@ -200,7 +213,7 @@ lake exe neume_core
 - [Output.lean](<NeumeCore/SVS/Output.lean>) & [OutputLaws.lean](<NeumeCore/SVS/OutputLaws.lean>)（37 条公开定理）：
   - `project` 按实际音素边界投影局部底料与帧窗口；`validate` 校验 duration 预算守恒与 pitch 点列递增/界内范围；精确有理数 `interpolate` 命中端点且 `applyValues` 保持音素段边界连续。
   - `merge` 对同阶段同轨多音符严格共享前置快照、互不污染，上游故障一票否决且在 `available = false` 时不伪造投影。
-  - `OutputPipeline.runPipeline` 保证 Duration → Pitch → Result 有向级联，且下游 pitch 失败时不抹掉已取得的 duration 投影；`OutputEditor` 阻止上游冲突阻塞下的 pitch 写入，并与 `replace_pin` 共同构成 普通 ↔ `modelOutputV1` 双向隔离墙。
+  - `OutputPipeline.runPipeline` 保证 Duration → Pitch → Result 有向级联，且下游 pitch 失败时不抹掉已取得的 duration 投影；`OutputEditor` 阻止上游冲突阻塞下的 pitch 写入，并与 `replace_pin` 共同构成 普通意图 ↔ `modelOutputV1` 双向隔离墙。
 
 ### 10. 轻量纯状态机与跨层手势降级联动
 

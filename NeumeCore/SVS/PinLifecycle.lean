@@ -1,6 +1,7 @@
 import NeumeCore.SVS.Workspace
 import NeumeCore.Editing.WarpProvider
 import NeumeCore.Generic.PinBinding
+import NeumeCore.Generic.Anchor
 import NeumeCore.Generic.CheckPipeline
 import NeumeCore.Generic.Repatch
 
@@ -64,6 +65,7 @@ inductive LifecycleError where
   | wrongTrack (expected actual : TrackId)
   | staticTransportFailed (reason : DeadReason)
   | modelProbeFailed (reason : String)
+  | anchorFailed (reason : Generic.Anchor.Error)
   deriving Repr, DecidableEq
 
 -- ============================================================
@@ -149,6 +151,17 @@ def deriveBase (trackId : TrackId) (notes : List PinNote)
                 (derivePhonemeCorrespondenceV1 trackId note membership unitMembers phonologyDigest))
           | _, _ => .error (.unknownNote noteId)
 
+theorem deriveBase_congr (trackId : TrackId) (notes : List PinNote)
+    (voicebankDigest phonologyDigest : Option String) (noteId : ElemId)
+    {desc other : Descriptor} (same : desc.baseSchema = other.baseSchema) :
+    deriveBase trackId notes voicebankDigest phonologyDigest noteId desc =
+      deriveBase trackId notes voicebankDigest phonologyDigest noteId other := by
+  cases desc
+  cases other
+  dsimp only at same
+  rw [same]
+  simp [deriveBase]
+
 /-- 挂载期底料入口：传入显式 `:base` 时校验 schema 必须与 `desc.baseSchema` 一致。 -/
 def mountBase (trackId : TrackId) (notes : List PinNote)
     (voicebankDigest phonologyDigest : Option String) (noteId : ElemId)
@@ -160,6 +173,64 @@ def mountBase (trackId : TrackId) (notes : List PinNote)
       else
         .error (.pinBaseSchemaMismatch desc.baseSchema base.schema)
   | none => deriveBase trackId notes voicebankDigest phonologyDigest noteId desc
+
+-- ============================================================
+-- 3b. 版本化锚：普通 Pin 的底料求值器
+-- ============================================================
+
+/-- 普通 Pin 求值时显式传入的上下文；不含活动会话或“当前工程”全局变量。 -/
+structure SupportContext where
+  trackId : TrackId
+  notes : List PinNote
+  voicebankDigest : Option String
+  phonologyDigest : Option String
+  deriving Repr, DecidableEq
+
+/-- 保存的捕获：稳定的音符引用与写入时记录的底料摘要。 -/
+structure SupportCapture where
+  noteId : ElemId
+  expected : String
+  deriving Repr, DecidableEq
+
+abbrev SupportEvidence := Generic.PinBinding.Evidence ElemId String LifecycleError
+abbrev SupportOutcome := Except LifecycleError SupportEvidence
+
+def scoreRegionAnchorKey : String := "svs.scoreRegionV1"
+def phonemeCorrespondenceAnchorKey : String := "svs.phonemeCorrespondenceV1"
+
+def scoreRegionInterpreter (digest : PinBase → String) :
+    Generic.Anchor.Interpreter SupportCapture SupportContext SupportOutcome where
+  key := scoreRegionAnchorKey
+  version := supportAnchorVersion
+  validate := fun _ => .ok ()
+  evaluate := fun capture context =>
+    match deriveBase context.trackId context.notes context.voicebankDigest
+        context.phonologyDigest capture.noteId (describe .scorePitchV2) with
+    | .error reason => .error reason
+    | .ok base =>
+        .ok (Generic.PinBinding.inspectAligned capture.noteId capture.noteId
+          capture.expected (digest base)
+          (fun expected observed => Generic.PinBinding.exactSupport observed expected)
+          (fun _ => .ok ()))
+
+def phonemeCorrespondenceInterpreter (digest : PinBase → String) :
+    Generic.Anchor.Interpreter SupportCapture SupportContext SupportOutcome where
+  key := phonemeCorrespondenceAnchorKey
+  version := supportAnchorVersion
+  validate := fun _ => .ok ()
+  evaluate := fun capture context =>
+    match deriveBase context.trackId context.notes context.voicebankDigest
+        context.phonologyDigest capture.noteId (describe .phonemeDurationV2) with
+    | .error reason => .error reason
+    | .ok base =>
+        .ok (Generic.PinBinding.inspectAligned capture.noteId capture.noteId
+          capture.expected (digest base)
+          (fun expected observed => Generic.PinBinding.exactSupport observed expected)
+          (fun _ => .ok ()))
+
+def supportRegistry (digest : PinBase → String) :
+    List (Generic.Anchor.Interpreter SupportCapture SupportContext SupportOutcome) :=
+  [scoreRegionInterpreter digest, phonemeCorrespondenceInterpreter digest]
 
 -- ============================================================
 -- 4. `expressible?`、`redirect/4` 与 `expressible_or_redirect`
@@ -279,6 +350,7 @@ structure ResolvedPin where
   noteId : ElemId
   descriptor : Descriptor
   baseDigest : String
+  anchorVersion : Nat := 1
   payload : PinPayload
   deriving Repr, DecidableEq
 
@@ -310,8 +382,9 @@ def outputPatch (track : SvsTrack) (slot : Output.SlotPatch) : Except Output.Out
   let channel : PinChannel := match pin.channel with
     | .pitch => .pitch
     | .duration => .duration
-  return EditPatch.mkSvs slot.id track.id noteId channel pin.baseDigest
+  let mounted := EditPatch.mkSvs slot.id track.id noteId channel pin.baseDigest
     (.modelOutputV1 pin.channel pin.payload pin.feature) track.space.version
+  return { mounted with anchorVersion := pin.anchorVersion }
 
 structure LoweredPins where
   pitch : List (ElemId × LoweredPayload) := []
@@ -340,7 +413,7 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
   else
     match pin.payload with
     | .modelOutputV1 channel payload feature =>
-        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature⟩)
+        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature, pin.anchorVersion⟩)
     | .scorePitchV2 values =>
         match findNote notes pin.noteId with
         | none => .error (.unknownNote pin.noteId)
@@ -427,9 +500,55 @@ def inspectSupport (digest : PinBase → String) (trackId : TrackId) (notes : Li
   let some channel := patch.pinChannel?
     | throw (.channelPayloadMismatch .pitch patch.payload.schema)
   let descriptor ← describePayload channel patch.payload
-  let fresh ← deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId descriptor
-  return Generic.PinBinding.inspectAligned patch.noteId patch.noteId patch.baseDigest (digest fresh)
-    (fun expected actual => Generic.PinBinding.exactSupport actual expected) (fun _ => .ok ())
+  let key ← match descriptor.baseSchema with
+    | .scoreRegionV1 => pure scoreRegionAnchorKey
+    | .phonemeCorrespondenceV1 => pure phonemeCorrespondenceAnchorKey
+    | .modelOutputBaseV1 => throw .outputExtractionRequired
+  let saved : Generic.Anchor.Description SupportCapture :=
+    { interpreter := key
+      version := patch.anchorVersion
+      capture := { noteId := patch.noteId, expected := patch.baseDigest } }
+  let closure ← (Generic.Anchor.bind (supportRegistry digest) saved).mapError
+    LifecycleError.anchorFailed
+  closure.run { trackId := trackId, notes := notes
+                voicebankDigest := voicebankDigest, phonologyDigest := phonologyDigest }
+
+/-- 接入 Anchor 后，普通底料的求值结果与原有纯裁决表达式一致。 -/
+theorem inspectSupport_eq_structural (digest : PinBase → String)
+    (trackId : TrackId) (notes : List PinNote)
+    (voicebankDigest phonologyDigest : Option String) (patch : SvsPatch)
+    (channel : PinChannel) (desc : Descriptor) (base : PinBase)
+    (hver : patch.anchorVersion = supportAnchorVersion)
+    (hch : patch.pinChannel? = some channel)
+    (hdesc : describePayload channel patch.payload = .ok desc)
+    (hordinary : desc.baseSchema = .scoreRegionV1 ∨ desc.baseSchema = .phonemeCorrespondenceV1)
+    (hbase : deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId desc = .ok base) :
+    inspectSupport digest trackId notes voicebankDigest phonologyDigest patch =
+      .ok (Generic.PinBinding.inspectAligned patch.noteId patch.noteId patch.baseDigest
+        (digest base)
+        (fun expected observed => Generic.PinBinding.exactSupport observed expected)
+        (fun _ => .ok ())) := by
+  rcases hordinary with hs | hp
+  · have hsame : desc.baseSchema = (describe .scorePitchV2).baseSchema := by
+      simp [hs, describe]
+    have hdb : deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId
+        (describe .scorePitchV2) = .ok base := by
+      rw [← deriveBase_congr trackId notes voicebankDigest phonologyDigest patch.noteId hsame]
+      exact hbase
+    simp [inspectSupport, hver, hch, hdesc, hs, bind, Except.bind, pure, Except.pure, Except.mapError,
+      Generic.Anchor.bind, Generic.Anchor.resolve,
+      supportRegistry, scoreRegionInterpreter, phonemeCorrespondenceInterpreter,
+      supportAnchorVersion, scoreRegionAnchorKey, phonemeCorrespondenceAnchorKey, hdb]
+  · have hsame : desc.baseSchema = (describe .phonemeDurationV2).baseSchema := by
+      simp [hp, describe]
+    have hdb : deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId
+        (describe .phonemeDurationV2) = .ok base := by
+      rw [← deriveBase_congr trackId notes voicebankDigest phonologyDigest patch.noteId hsame]
+      exact hbase
+    simp [inspectSupport, hver, hch, hdesc, hp, bind, Except.bind, pure, Except.pure, Except.mapError,
+      Generic.Anchor.bind, Generic.Anchor.resolve,
+      supportRegistry, scoreRegionInterpreter, phonemeCorrespondenceInterpreter,
+      supportAnchorVersion, scoreRegionAnchorKey, phonemeCorrespondenceAnchorKey, hdb]
 
 def adjudicateOne (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
     (voicebankDigest phonologyDigest : Option String) (patch : SvsPatch)
@@ -506,6 +625,7 @@ def resolvePinsAux (trackId : TrackId) (extras : SvsExtras) (acc : List Resolved
                     noteId := patch.noteId
                     descriptor := desc
                     baseDigest := patch.baseDigest
+                    anchorVersion := patch.anchorVersion
                     payload := patch.payload }
                 resolvePinsAux trackId extras (resolved :: acc) rest
 
@@ -630,6 +750,7 @@ def planRepatchOne {Ph : Type} (digest : PinBase → String) (trackId : TrackId)
                       { patch with
                         id := some newPatchId
                         baseDigest := digest freshBase
+                        anchorVersion := supportAnchorVersion
                         payload := effectivePayload }
                     .ok (replacement, redirected)
 
@@ -723,6 +844,7 @@ def replacePin {Ph : Type} (digest : PinBase → String) (h : SvsHistory)
                                 { oldPatch with
                                   id := some newPatchId
                                   baseDigest := digest freshBase
+                                  anchorVersion := supportAnchorVersion
                                   payload := newPayload }
                               let cmd : SvsCommand :=
                                 .repatchPatches [(trackId, patchId, "replace_pin")] [replacement] "ReplacePin"

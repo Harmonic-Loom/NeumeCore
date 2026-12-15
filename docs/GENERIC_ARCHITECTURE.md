@@ -17,7 +17,7 @@
 ## 2. 文件与依赖
 
 ```text
-Generic/Protocol.lean                 公共关系、实现、观测能力、依赖检查、单调 GenerationPolicy
+Generic/Protocol.lean                 公共关系、实现、观测能力、依赖检查、
 Generic/ProtocolLaws.lean             顺序精化、执行/观测组合、非干扰性
 Generic/DependencyGraph.lean          固定有限 DAG、失效传播、递归参考求值与单遍拓扑求值
 Generic/DependencyGraphLaws.lean      传播健全/完备、单调性、未受影响结果保持、单遍求值等价
@@ -27,11 +27,16 @@ Generic/StageGraphLaws.lean           链式 DAG 与顺序语义等价、前缀�
 Generic/CheckEngine.lean              与 Workspace 解耦的两阶段检查引擎
 Generic/ContentCache.lean             内容寻址 BlobRef / StepKey / CacheState 与 dehydrate/hydrate/cachedRun
 Generic/ContentCacheLaws.lean         缓存新鲜性等价、二次命中、上游复用与缺失吵闹重算
+Generic/Anchor.lean                   版本化捕获描述、纯解析、运行时闭包、有序条件与强制门禁
+Generic/AnchorLaws.lean               门禁失败不可绕过、有序证据组合
                   ↑
 Instances/BodyModel*.lean             无音符的资源约束主体，两种内部表示
 Instances/ScoreAdapter*.lean          现有 scoreRegionV1 身份检查适配
+Instances/GridAnchor.lean             二维有理数特征通道盲测实例（不依赖 SVS）
                   ↑
 Checks/GenericChecks.lean             61 项可执行场景
+Checks/AnchorChecks.lean              25 项闭包、解析错误、历史持久化与组合场景
+Checks/GridAnchorChecks.lean          18 项二维通道端到端场景
 ```
 
 公共层不导入现有 SVS 模块。`ScoreAdapter` 同时导入协议和现有 `Pin`，桥接依赖方向是
@@ -129,7 +134,7 @@ phonology probe、repatch、replacePin 或 OutputPipeline。第二阶段对这�
 | Syllable、PhonologyRef | 当前 SVS 表示 | 留在领域实例中 |
 | 三拍分窗、空白归属 | 当前渲染策略 | 留在策略实例中 |
 | scoreRegionV1 | 当前 SVS 身份规则 | 已有公共检查适配；仍需接入完整生命周期 |
-| 普通 schema、世代迁移 | 单调世代规则已下沉 `GenerationPolicy`；schema 集留在 SVS | 保留兼容行为，不进入公共主体协议 |
+| 普通 schema、schema 集留在 SVS | 保留兼容行为，不进入公共主体协议 |
 | Duration → Pitch → Result | 公共 DAG 上的当前输出实例 | 已证明与 Cascade 及原入口等价；领域策略在 `SVS/OutputPipeline` |
 | 拆分/合并/跨轨拖动 | 统一 `SvsWorkspace` 上的手势规划器 | 已编译为标准 `Command.batch` 并复用通用提交/撤销契约，保留领域特有降级 |
 
@@ -205,12 +210,40 @@ SVS 数据与投影位于 `SVS/OutputCore`；时长/音高生产者、通道切�
   （阶段 + 事实摘要 + 实现版本）、`CacheState` 与 `CachePolicy`。`cachedStep` 命中时直接返回已验证产物，
   未命中或 blob 被驱逐时吵闹地回退到新鲜计算；`cachedRun_upTo_k` / `cachedRun_spec` 证明前 `k` 阶段缓存结果
   与新鲜运行逐值一致，`unaffected_stage_hit` 保证未受影响阶段复用上游已验证成果。
-- `Generic/CheckEngine` 从 `Editing/Resolve` 抽出两阶段检查引擎，`Resolve` 仅实例化通道参数并导出兼容名称；
-  `GenerationPolicy` 从 `Pin.canReplace` 下沉至 `Generic/Protocol`。
+- `Generic/CheckEngine` 从 `Editing/Resolve` 抽出两阶段检查引擎，`Resolve` 仅实例化通道参数并导出兼容名称。
 - `SVS/Workspace` 将原先分散在 `PinLifecycle`（旧 `TrackPatch` / `PinHistory`）与 `Gestures`
   （旧 `ScoreTrack` / `MultiTrackState` / `GestureHistory`）的平行状态统一收敛到 `SvsWorkspace`。
   三类手势编译为标准 `SvsCommand.batch`，合并与跨轨拖动直接利用原生 `Transport` 完成 pin 重定向与判死，
   删除的兼容结构不再保留，历史单边与一步撤销直接复用 `Command.executeReplay` 的通用契约。
+
+### 第七阶段：与通道无关的锚点闭包（第五轮）
+
+- `Generic/Anchor` 只规定五件事：可保存的描述（解释器身份 + 语义版本 + 不可变捕获）、
+  版本解析、绑定成闭包、在显式上下文求值，以及有序条件组合。`resolve` 精确匹配
+  `(interpreter, version)`；缺解释器、不支持版本、非法捕获是三种可区分的解析错误，
+  不产生领域证据，也不被当成特征变化。`bind` 是同一个入口，捕获、上下文与结果类型由
+  Lean 类型参数保证匹配。公共模块不导入 SVS 或 Instances。
+- `Condition` 的 `AllOf` / `AnyOf` 在构造上非空，按先序保留全部叶子证据，不在第一个成功或失败处
+  停止收集。失败摘要优先级固定为歧义 > 缺失 > 拒绝 > 需重绑；多个成功候选指向不同位置时报告
+  `.ambiguous`。`Gate` 只允许叶子与合取，可绕过的 `AnyOf` 在类型上不能成为门禁；`Guarded` 把
+  强制门禁与可替代条件分开：门禁失败时即使选择枝成功也不执行意图，但两类证据仍完整保留。
+  `Generic/PinBinding.inspectScope` 继续在先完成单项对齐后，把已运输的位置
+  交给联合可实现性检查；逐项通过不替代联合检查。
+- SVS 的三个既有底料已接入同一套 Anchor 求值器：`PinLifecycle.inspectSupport` 通过
+  `scoreRegionInterpreter` / `phonemeCorrespondenceInterpreter` 处理 `scoreRegionV1` 与
+  `phonemeCorrespondenceV1`，`OutputCore.checkPinOutput` 通过 `modelOutputInterpreter` 处理
+  `modelOutputBaseV1`。原有摘要精确比较、帧平移证据、容差与可表达性校验保持；替换的是重复的
+  裁决编排，不是领域规则。`PinLifecycleChecks`、`OutputChecks`、`GesturesChecks` 仍全部通过，
+  并新增 `AnchorChecks`、`GridAnchorChecks`。
+- `Instances/GridAnchor` 是二维特征通道盲测：4×4 有理数矩阵、中心 2×2 选区、半径 1 的捕获邻域；
+  逐格绝对差不超过非负容差，且只接受宿主显式提供的整格平移候选。唯一成功候选返回映射位置，
+  多个等价候选报告歧义；支持集外变化不失效、邻域变化保留前后完整证据；连续观测始终与捕获时的
+  原始参考比较。快照恢复后缺解释器是解析失败，缺本次对齐证据是 `alignmentUnavailable`；
+  两者都不刷新锚。添加创作引用不改变证据和声明的计算输入。
+- 本轮没有做的：动态插件注册、异构容器、工程文件磁盘编码、真实推理、任意跨模型匹配。
+  SVS 的 `SvsPatch` 仍沿用既有 `baseDigest` 字段；Anchor 描述在判定时由该字段加固定的解释器身份与
+  版本构造，未引入新的 SVS 工程 schema。二维实例把完整描述作为历史状态数据保存，用来验证
+  描述可跨快照/恢复/撤销/重做，而不是声称 SVS 已采用同样的持久化格式。
 
 ### 后续边界
 
@@ -236,7 +269,11 @@ lake exe neume_core
 第五阶段新增 18 条公开定理和 12 项检查。
 第六阶段新增通用内容寻址缓存 6 项检查。
 `Generic/PinBinding.lean` 统一对齐候选、支持集比较与联合裁决；具体特征、容差和执行环境由适配器提供。
+SVS 的解释器 key 由载荷的底料 schema 唯一确定，`anchorVersion` 随 patch 进入历史。恢复不升级版本；同一 key/version 必须恰好注册一次。宿主仍需保证摘要算法与外部资源身份可重现。
 
-当前工程为 496 条公开定理，全部检查合计 620 项。
+第五轮新增 11 条公开定理（含 `inspectSupport_eq_structural`、`deriveBase_congr` 与 Anchor 组合/门禁
+定律）以及 43 项检查（`AnchorChecks` 25 项、`GridAnchorChecks` 18 项）。
+
+当前工程为 507 条公开定理，全部检查合计 667 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

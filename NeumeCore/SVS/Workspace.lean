@@ -20,6 +20,8 @@ namespace NeumeCore
 
 namespace PinLifecycle
 
+def supportAnchorVersion : Nat := 1
+
 inductive PinChannel where
   | pitch
   | pitchOffset
@@ -138,6 +140,7 @@ def mkSvs (id : PatchId) (trackId : TrackId) (noteId : ElemId) (channel : PinCha
     anchor := .ordinal { refs := [noteId], atVersion := atVersion }
     channel := channel.toString
     baseDigest := baseDigest
+    anchorVersion := if payload.isModelOutput then Output.outputAnchorVersion else supportAnchorVersion
     payload := payload }
 
 /-- 将 Patch 的宿主音符锚重定向到 `into`（保留原版本与相邻标志）。 -/

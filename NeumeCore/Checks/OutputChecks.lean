@@ -371,6 +371,27 @@ def run : IO Unit := do
   check "D05af restored pins accept per-render evidence without retaining it"
     (transported.entries.isEmpty && transported.values == moved.values &&
       !unaligned.entries.isEmpty && unaligned.values == shifted.values) true
-  IO.println "All 32 NeumeCore Output checks passed."
+  let .ok unknown := PinLifecycle.outputPatch track { saved with anchorVersion := 99 }
+    | throw (IO.userError "mount unknown version")
+  let .ok edited := History.run PinTransfer.replay (History.new score 10 4) (.attachPatches [unknown])
+    | throw (IO.userError "attach unknown version")
+  let .ok loaded := History.restore PinTransfer.replay (History.toSnapshot edited)
+    | throw (IO.userError "restore unknown version")
+  let .ok lead := Workspace.fetchTrack loaded.present "lead" | throw (IO.userError "lead")
+  let .ok resolved := PinLifecycle.resolvePins "lead" lead.patches | throw (IO.userError "resolve unknown")
+  let .ok result := PinLifecycle.lower resolved (SvsTrack.notes lead) | throw (IO.userError "lower unknown")
+  let some (.modelOutput old) := result.pitch.lookup "n1" | throw (IO.userError "unknown version lost")
+  check "D05ag restore and lowering never silently upgrade an unknown version"
+    (match checkPinOutput testDigest .pitch old pitchProjN1 with
+     | .error (.anchorResolutionFailed (.unsupportedVersion key 99)) => key == outputAnchorKey
+     | _ => false) true
+  let invalid := fun feature =>
+    match checkPinOutput testDigest .pitch { recovered with feature := some feature } pitchProjN1 with
+    | .error (.anchorResolutionFailed (.invalidCapture _ _ _)) => true
+    | _ => false
+  check "D05ah restored negative tolerance fails capture validation" (invalid (pitchProjN1.base, -1)) true
+  check "D05ai malformed reference extent fails before digest comparison"
+    (invalid ({ pitchProjN1.base with endFrame := pitchProjN1.base.endFrame + 1 }, 0)) true
+  IO.println "All 35 NeumeCore Output checks passed."
 
 end NeumeCore.OutputChecks

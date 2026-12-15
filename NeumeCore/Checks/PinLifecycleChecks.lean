@@ -199,6 +199,10 @@ def run : IO Unit := do
   -- 默认 space 无存活音符，ordinal 锚未对齐
   let deadPatch : SvsPatch :=
     mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, 60)])
+  check "PL17a unknown structural version is not a digest mismatch"
+    (match inspectSupport testDigest "vocal" notes none none { deadPatch with anchorVersion := 99 } with
+     | .error (.anchorFailed (.unsupportedVersion key 99)) => key == scoreRegionAnchorKey
+     | _ => false) true
   check "PL18 checkedProbe static transport vetoes before lowering"
     (checkedProbe testDigest "vocal" notes none none [deadPatch] {})
     (.failed [{ stage := .static, trackId := "vocal", patchId := some "dead1",
@@ -327,6 +331,6 @@ def run : IO Unit := do
   check "PL34 frame projection respects correspondence support before applying duration"
     ((render "ph/1").toOption, (match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false))
     (some [.duration ⟨"n1", 1, 0⟩ 60 20], true)
-  IO.println "All 32 NeumeCore PinLifecycle checks passed."
+  IO.println "All 33 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

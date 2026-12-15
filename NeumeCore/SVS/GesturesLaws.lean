@@ -43,6 +43,7 @@ theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
     (hpin : patch.noteId = note.id)
     (hch : patch.pinChannel? = some .pitch)
     (hsem : patch.semanticsImplemented extras = true)
+    (hver : patch.anchorVersion = supportAnchorVersion)
     (hpay : patch.payload = .scorePitchV2 values)
     (hdig : patch.baseDigest = digest (.scoreRegionV1 (deriveScoreRegionV1 trackId note)))
     (hoff : ∀ offset ∈ values.map Prod.fst,
@@ -59,11 +60,17 @@ theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
     rw [hpay, expressible_scorePitchV2_iff]
     exact ⟨left, hfind, hoff⟩
   have hadj : adjudicateOne digest trackId notesAfter none none patch extras = none := by
-    unfold adjudicateOne inspectSupport
-    rw [hpay]
-    simp [Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision,
-      bind, Except.bind, pure, Except.pure, PinPayload.isModelOutput, hsem, hch, describePayload, deriveBase, describe,
-      hfind, deriveScoreRegionV1, hdig, left]
+    have hdesc : describePayload .pitch patch.payload = .ok (describe .scorePitchV2) := by
+      simp [hpay, describePayload]
+    have hbase : deriveBase trackId notesAfter none none patch.noteId (describe .scorePitchV2) =
+        .ok (.scoreRegionV1 (deriveScoreRegionV1 trackId left)) := by
+      simp [deriveBase, describe, hfind, left, deriveScoreRegionV1]
+    have hleg := inspectSupport_eq_structural digest trackId notesAfter none none patch .pitch
+      (describe .scorePitchV2) (.scoreRegionV1 (deriveScoreRegionV1 trackId left))
+      hver hch hdesc (Or.inl rfl) hbase
+    simp [adjudicateOne, PinPayload.isModelOutput, hpay, hsem, hleg,
+      Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision,
+      hdig, left, deriveScoreRegionV1]
   exact ⟨hexp, hadj⟩
 
 theorem splitNote_correspondence_triggers_conflict
@@ -76,6 +83,7 @@ theorem splitNote_correspondence_triggers_conflict
     (hpin : patch.noteId = note.id)
     (hch : patch.pinChannel? = some .duration)
     (hsem : patch.semanticsImplemented extras = true)
+    (hver : patch.anchorVersion = supportAnchorVersion)
     (hpay : patch.payload.schema = .phonemeDurationV2)
     (hdig : patch.baseDigest =
       digest (.phonemeCorrespondenceV1
@@ -145,7 +153,14 @@ theorem splitNote_correspondence_triggers_conflict
       channel := some .duration
       reason := .baseChanged }
   refine ⟨issue, ?_, rfl⟩
-  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdesc, hbase, hbeq, issue]
+  have hleg := inspectSupport_eq_structural digest trackId notesAfter none (some phDigest) patch .duration
+    (describe .phonemeDurationV2)
+    (.phonemeCorrespondenceV1
+      (derivePhonemeCorrespondenceV1 trackId left ⟨note.id, note.id, 0, false⟩ [left, right]
+        (some phDigest)))
+    hver hch hdesc (Or.inr rfl) hbase
+  simp [adjudicateOne, hnotOut, hsem, hch, hleg, Generic.PinBinding.inspectAligned,
+    Generic.PinBinding.Evidence.decision, hbeq, issue]
 
 -- ============================================================
 -- 2. MergeNotes：内容原样、原生 transport 重定签并报告
@@ -198,6 +213,7 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
     (hreloc : patch.noteId = intoNote.id)
     (hch : patch.pinChannel? = some .pitch)
     (hsem : patch.semanticsImplemented extras = true)
+    (hver : patch.anchorVersion = supportAnchorVersion)
     (hpay : patch.payload.schema = .scorePitchV2 ∨ patch.payload.schema = .pitchCurveV2)
     (hdig : patch.baseDigest = digest (.scoreRegionV1 { trackId := trackId, noteId := fromId, coordinates := noteTickCoordinates }))
     (hinj : ∀ s1 s2 : ScoreRegionV1, s1.noteId ≠ s2.noteId →
@@ -230,7 +246,12 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
       channel := some .pitch
       reason := .baseChanged }
   refine ⟨issue, ?_, rfl⟩
-  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdescOk, hbase, hbeq, issue]
+  have hleg := inspectSupport_eq_structural digest trackId notesAfter none none patch .pitch
+    desc
+    (.scoreRegionV1 (deriveScoreRegionV1 trackId intoNote))
+    hver hch hdescOk (Or.inl hbaseSchema) hbase
+  simp [adjudicateOne, hnotOut, hsem, hch, hleg, Generic.PinBinding.inspectAligned,
+    Generic.PinBinding.Evidence.decision, hbeq, issue]
 
 /-- 合并后两条同通道 pin 都落到 `into`：若其中一条是 `modelOutputV1`，`Lower` 必须拒绝。 -/
 theorem mergeNotes_relocated_output_collision_triggers_ambiguous

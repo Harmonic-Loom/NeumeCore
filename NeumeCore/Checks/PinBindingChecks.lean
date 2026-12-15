@@ -12,11 +12,11 @@ private def check (name : String) (passed : Bool) : IO Unit := do
   unless passed do throw (IO.userError name)
   IO.println s!"✓ {name}"
 
-private structure Score where
+structure Score where
   note : PinNote
   framesPerTick : Coord
 
-private def score : Adapter ElemId PinPayload Int ElemId Score (PinNote × Coord × PinPayload) PinTransfer.Error where
+def score : Adapter ElemId PinPayload Int ElemId Score (PinNote × Coord × PinPayload) PinTransfer.Error where
   align current target offset := if current.note.id == target then [offset] else []
   project current _ _ _ := current.note.id
   accepts := (· == ·)
@@ -46,12 +46,12 @@ private def joint (fundamental : Nat) (intents : List (Unit × Intent × Unit)) 
     | .frequency hz => hz
   if frequencies.all (fun value => frequencies.head? == some value) then .ok () else .error frequencies
 
-private abbrev Frames := List Nat × List (Nat × Nat)
+abbrev Frames := List Nat × List (Nat × Nat)
 
 private def neighborhood (frames : List Nat) (span : Nat × Nat) : List Nat :=
   (frames.take (span.2 + 1)).drop (span.1 - 1)
 
-private def content : Adapter Unit Unit (Nat × Nat) (List Nat) Frames Frames Nat where
+def content : Adapter Unit Unit (Nat × Nat) (List Nat) Frames Frames Nat where
   align current _ _ := current.2
   project current _ _ span := neighborhood current.1 span
   accepts := (· == ·)

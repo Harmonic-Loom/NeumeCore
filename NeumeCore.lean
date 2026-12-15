@@ -32,6 +32,8 @@ import NeumeCore.SVS.PinLifecycle
 import NeumeCore.SVS.PinLifecycleLaws
 import NeumeCore.SVS.PinTransferLaws
 import NeumeCore.Generic.PinBindingLaws
+import NeumeCore.Generic.AnchorLaws
+import NeumeCore.Instances.GridAnchor
 import NeumeCore.SVS.Output
 import NeumeCore.SVS.OutputLaws
 import NeumeCore.SVS.Windowing

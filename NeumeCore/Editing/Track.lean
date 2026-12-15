@@ -133,6 +133,7 @@ structure EditPatch (Payload : Type) where
   anchor : Anchor ElemId CoordDomain
   channel : String := "default"
   baseDigest : String := ""
+  anchorVersion : Nat := 1
   payload : Payload
   deriving Repr, DecidableEq
 

@@ -130,13 +130,15 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
 | `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
 
-`Main.lean` 汇总所有 `run` 入口，一次跑完 **620 项**检查（其中 61 项为公共架构与内容缓存场景）。
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **667 项**检查（其中 61 项为公共架构与内容缓存场景）。
 
 ### Pin 的判定和重放边界
 
 先按 [存量审计](PIN_AUDIT.md) 确认载荷、身份和写入口，再看 [历史、引用和移植](PIN_TRANSFER.md)。`V1` 是各自 schema 的版本号，不代表统一的兼容等级。
 
 `Generic.PinBinding` 负责对齐候选、支持集证据及联合裁决。通道适配器选择支持集、容差和可表达条件。`PinBindingChecks` 的 NB01–17 分别用乐谱时间、谐波联合约束和带感受野的帧对齐检验这些边界；公共层无需认识音高或频谱。
+
+`Generic.Anchor` 负责把「保存下来的捕获描述」解析成版本化求值器并绑定成等待显式上下文的闭包。`Description` 只含解释器身份、语义版本、捕获数据和策略参数；解释器缺失、版本不支持、捕获非法是与特征变化分离的错误。`Condition` / `Gate` / `Guarded` 对子证据做有序合取、析取与强制门禁：门禁只允许叶子与合取，`AnyOf` 在类型上不能成为门禁；优先规则为歧义 > 缺失 > 拒绝 > 需重绑。真实 SVS 路径（`scoreRegionV1`、`phonemeCorrespondenceV1` 与 `modelOutputBaseV1`）和二维盲测实例（`Instances/GridAnchor`）都只实例化这套协议；二维实例不导入任何 SVS 类型。见 [锚点架构](GENERIC_ARCHITECTURE.md)。
 
 `projectIntent` 从原始 tick 投影，不从上次渲染的帧反推 tick。`SlotPatch.toOutputPin` 恢复原锚和摘要，不继承临时 Warp。允许输出帧窗等距平移不等于允许重采样；容差接受也不是重挂。
 
@@ -151,6 +153,8 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | 加一种写命令 | `Command.lean`（记得重放一致性定理） |
 | 改分窗规则 | `Windowing.lean`（会破坏既有缓存键语义） |
 | 加一种 pin schema | `Pin.lean`（descriptor）+ `PinLifecycle.lean`（分派与 lowering） |
+| 加一种与通道无关的锚点/条件 | `Generic/Anchor.lean` + `AnchorLaws.lean` + 检查；领域策略放 `Instances/` |
+| 加一种特征通道实例 | 只在 `Instances/` 实现捕获、容差与迁移，在 `Checks/` 注册；不要给公共 Anchor 加维度或通道特判 |
 | 加一种手势 | `Gestures.lean`（必须落单条历史边） |
 | 加一种渲染任务状态 | `RuntimeSpec.lean`（纯值状态机，别塞进程） |
 

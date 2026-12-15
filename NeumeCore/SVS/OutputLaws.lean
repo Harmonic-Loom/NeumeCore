@@ -618,18 +618,23 @@ theorem output_and_replace_bidirectional_isolation (old new : PayloadSchema)
 theorem stale_feature_rejected (digest : OutputBase → String) (channel : OutputChannel)
     (pin : OutputPin) (proj : OutputProjection) (reference : OutputBase) (tolerance : Coord)
     (anchored : pin.feature = some (reference, tolerance))
+    (supported : pin.anchorVersion = outputAnchorVersion)
+    (valid : validateOutputCapture ⟨pin.baseDigest, some (reference, tolerance)⟩ = .ok ())
     (stale : (digest reference == pin.baseDigest) = false) (warp : Warp) :
     checkPinOutput digest channel pin proj warp = .error .baseChanged := by
-  simp [checkPinOutput, anchored, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned, stale]
+  simp [checkPinOutput, evaluateOutputAnchor, anchored, supported, valid, stale, Generic.Anchor.bind,
+    Generic.Anchor.resolve, outputAnchorRegistry, modelOutputInterpreter,
+    outputAnchorKey, outputAnchorVersion, Generic.PinBinding.inspectAligned,
+    bind, Except.bind, pure, Except.pure]
 
 theorem replay_preserves_anchor {patch : SlotPatch} {note : ElemId} {pin : OutputPin}
     (saved : patch.toOutputPin = .ok (note, pin)) :
-    pin.feature = patch.feature ∧ pin.baseDigest = patch.baseDigest := by
+    pin.feature = patch.feature ∧ pin.baseDigest = patch.baseDigest ∧ pin.anchorVersion = patch.anchorVersion := by
   cases payload : patch.payload <;>
     simp [SlotPatch.toOutputPin, payload, bind, Except.bind, pure, Except.pure] at saved
   all_goals split at saved <;> simp_all [throw]
   rw [← saved.2]
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, rfl⟩
 
 end Output
 
