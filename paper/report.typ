@@ -14,9 +14,9 @@
 歌声合成中的调教通常包含用户对音符内或音符间多个参数通道的局部修改，当音符、曲速或歌词发生变化时，用户的修改应如何保留、何时需要重新确认，是编辑器需要明确处理的问题。
 为此，我们提出了 Neume：一种将调教意图表示为时间线上的稀疏干预，并把引用存活、语义失效、显式冲突、分支历史与内容寻址缓存纳入统一编辑语义的范式。
 后续编辑发生时，系统检查修改是否仍适用；能够确定归属的继续保留，无法继续使用的则明确提示，并保证相关操作可以单步撤销。
-文章围绕时间与身份追踪、干预有效性裁决、分支历史恢复、多阶段缓存以及公共契约与领域解耦展开。
+文章围绕时间与身份追踪、干预有效性裁决、分支历史恢复、多阶段缓存、版本化锚点以及公共契约与领域解耦展开。
 同时，本文所在仓库提供了语言无关的 Lean 4 可执行参考内核 NeumeCore。
-该内核包含 84 个 Lean 文件、488 条公开定理（含私有引理共 675 条）与 505 项可执行检查，覆盖偏时间映射、分支历史、稳定音素引用、干预生命周期、输出级联、跨层手势以及领域无关的 DAG 编排与内容寻址缓存。
+该内核包含 99 个 Lean 文件、512 条公开定理（含私有引理共 700 条）与 675 项可执行检查，覆盖偏时间映射、分支历史、稳定音素引用、干预生命周期与移植、输出级联、跨层手势以及领域无关的锚点闭包、DAG 编排与内容寻址缓存。
 这些结果说明了如何明确规定并机器检验编辑行为；验证范围限于参考内核，用作编辑器设计的权威语义参考，不涉及合成声音的主观质量。
 ]
 
@@ -195,7 +195,7 @@ pin 的有效性不能完全在静态阶段决定。静态阶段可以运输锚�
 
 == 生命周期、降级与输出干预
 
-pin 生命周期还包含替换、世代门禁、lowering（将领域干预转换为可执行 patch）和重挂。单调世代规则已下沉至公共协议 `GenerationPolicy`：其 SVS 实例 `canReplace` 允许普通 pin 的同世代替换及 legacy 到 v2 的升级，拒绝一切世代降级；`modelOutputV1` 则与普通 pin 的替换路径双向隔离，其底料必须通过专用输出提取流程获得。含有 v2 的批次不得回退到 legacy 猜解。这些规则防止高表达力负载在无声丢失信息后仍以成功结果继续执行。
+pin 生命周期还包含替换、lowering（将抽象的领域干预降级为底层为可执行 patch）和重挂。当前持久载荷只保留普通意图与模型输出两类；旧 `pinInputV1` 及三种 legacy 载荷已直接退役，不设自动迁移或 fallback。`canReplace` 仅允许普通意图之间替换，实际写入仍须通过通道、身份与可表达性检查；涉及 `modelOutputV1` 的普通替换一律拒绝，输出写入必须经专用输出编辑器，其底料来自原始生产者投影或显式重挂。身份成立也不等于负载仍可表达，越界或音素对应失败必须显式降级，不能回退到就近猜解。
 
 模型输出干预采用 Duration → Pitch → Result 的有向级联，并已接入固定有限 DAG 求值器（`runCascadeGraph_eq_cascade` 证明其与顺序级联全输入等价）。每一阶段保存进入本阶段前的 producer 快照，避免同阶段多个 pin 相互污染。`pipeline_pitch_failure_preserves_duration_projections` 证明下游 pitch 失败时，上游已完成的 duration 投影仍被保留，同时 pitch 投影为空且错误可见。部分成功因此不会被迫整体回滚，也不会被误报为完整成功。
 
@@ -231,21 +231,26 @@ $ d <= k mod I < I $
 
 缓存正确性由 `CacheSound` 单独表达：每次命中必须等于同 key 的新鲜渲染。`cachedRenderAll_eq_fresh` 在该前提下证明，任意命中与未命中组合都等价于全部新鲜渲染。这个定理有意保持克制：它证明既定分窗语义下的缓存路径等价，不证明分窗与整轨一次性渲染声学等价，也不证明实际 wall-clock 加速。
 
-== 产物门禁、拓扑求值与通用内容寻址缓存
+== 产物门禁、版本化锚点、拓扑求值与通用内容寻址缓存
 
 为了使多阶段渲染与缓存复用不再耦合于特定歌声模型，NeumeCore 在 `Generic/` 层抽离出不依赖音符或音素的通用编排契约：
 
 + *候选与已验证产物分离*（`Artifact`）：计算产生的 `Candidate` 可携带问题列表，只有通过验证门禁的产物才能提升为 `Verified` 供下游消费或缓存（`verify_ok_iff`），带问题的候选绝不静默流入缓存。
 + *固定 DAG 失效传播与单遍拓扑求值*（`DependencyGraph` / `StageGraph`）：将计算依赖建模为节点编号单调的有向无环图，并以上下文事实投影计算变化集合（`ComputationView`），从而无需维护“编辑类型 × 阶段”影响矩阵。`evaluateAll_eq_evaluate` 证明按拓扑序单遍求值（共享子图只算一次）与良基递归参考求值逐点等价，未受影响前缀的已验证成果可直接复用。
-+ *通用内容寻址缓存*（`ContentCache`）：以阶段标识、事实摘要与实现版本构成 `StepKey`，索引内容寻址引用 `BlobRef`。命中时直接复用已验证产物，未命中或被驱逐时显式回退至新鲜计算；`cachedRun_spec` 证明缓存路径与新鲜运行逐值一致，`unaffected_stage_hit` 保证未受影响阶段复用上游成果。
++ *版本化锚点与有序证据*（`Anchor` / `PinBinding`）：持久化描述只保存解释器身份、语义版本与不可变捕获；`resolve` 精确匹配 `(key, version)`，解释器缺失、版本不支持与捕获非法均与领域证据分开。`Condition` 全量保留有序子证据，`Guarded` 则把强制门禁与可替代条件分开，使门禁不能被 `AnyOf` 选择枝绕过。
++ *通用内容寻址缓存*（`ContentCache`）：以阶段实现身份、投影事实、父节点产物及白名单选项的摘要构成 `StepKey`，索引内容寻址引用 `BlobRef`。命中时直接复用已验证产物，未命中或被驱逐时显式回退至新鲜计算；`cachedRun_spec` 证明缓存路径与新鲜运行逐值一致，`unaffected_stage_hit` 保证未受影响阶段复用上游成果。
 
 这些公共层刻意将“计算失效”与“意图适用性”分开建模：事实变化触发下游重算并不自动意味着用户意图失效，反之身份变化使绑定冲突也不必然影响不读取身份的计算节点。
+
+== 历史重访、创作引用与移植
+
+`OperationArchive` 按真实父节点重访已压缩操作，`Annotation` 保存自由标注与可选引用；`PinTransfer` 则把点列或音素时长从历史地址移植到当前目标，并记录创作来源。历史父边、生成依赖与创作来源分别回答“撤销到哪里”“哪些结果需要重算”“借用了什么”：引用本身不写入计算边，只有实际移植才提交一条可撤销历史边。
 
 = 形式化验证与结果
 
 == 可执行规范、定理与算例
 
-NeumeCore 的每个语义域尽量分为三类文件：`X.lean` 给出可执行定义，`XLaws.lean` 给出一般定理，`XChecks.lean` 给出具体场景。当前工程共有 84 个 Lean 文件、488 条公开定理；计入私有辅助引理后共有 675 条，另有 505 项可执行检查（如 @tab-metrics 所示）。工程不依赖 Mathlib，全部核心定理的公理审计仅使用 Lean 标准公理（`propext`、`Classical.choice`、`Quot.sound`），不使用 `sorry`、`admit` 或自定义公理。
+NeumeCore 的每个语义域尽量分为三类文件：`X.lean` 给出可执行定义，`XLaws.lean` 给出一般定理，`XChecks.lean` 给出具体场景。当前工程共有 99 个 Lean 文件、512 条公开定理；计入私有辅助引理后共有 700 条，另有 675 项可执行检查（如 @tab-metrics 所示）。工程不依赖 Mathlib，全部核心定理的公理审计仅使用 Lean 标准公理（`propext`、`Classical.choice`、`Quot.sound`），不使用 `sorry`、`admit` 或自定义公理。
 
 #figure(
   {
@@ -260,18 +265,18 @@ NeumeCore 的每个语义域尽量分为三类文件：`X.lean` 给出可执行�
       [*模块分组*], [*文件数*], [*公开定理*], [*检查项*], [*核心覆盖内容*],
       table.hline(stroke: 0.6pt),
       [`Temporal` (L0–L1)], [11], [83], [141#super[1]], [有理坐标、偏 Warp、永久墓碑 `Space`、锚点与 `Transport`],
-      [`Editing` (L2–L3)], [10], [126], [160], [`WarpProvider`、分支 `History`、`Workspace`/`Command`、`Resolve`],
-      [`SVS` (L4–L6)], [19], [182], [143], [Melisma、分窗、音素引用、Pin 生命周期、输出级联、手势与状态机],
-      [`Generic`], [21], [81], [—], [抽象协议、DAG 单遍求值、产物门禁、多阶段链、检查引擎、内容缓存],
-      [`Instances`], [7], [16], [61#super[2]], [`ScoreAdapter`、无音符 `BodyModel` 精化及兼容等价证明],
-      [`Checks` 与入口], [16], [0], [—], [14 个检查模块、`NeumeCore.lean` 与 `Main.lean`],
+      [`Editing` (L2–L3)], [13], [131], [169], [`WarpProvider`、分支 `History`、`Workspace`/`Command`、`Resolve`],
+      [`SVS` (L4–L6)], [21], [188], [238], [Melisma、分窗、音素引用、Pin 生命周期与移植、输出级联、手势与状态机],
+      [`Generic`], [26], [98], [42#super[2]], [抽象协议、DAG 单遍求值、产物门禁、锚点闭包、检查引擎、内容缓存],
+      [`Instances`], [7], [12], [85#super[3]], [`ScoreAdapter`、`BodyModel`、`GridAnchor` 及兼容等价证明],
+      [`Checks` 与入口], [21], [0], [—], [18 个场景模块及 `Support`、`NeumeCore.lean` 与 `Main.lean`],
       table.hline(stroke: 0.5pt),
-      [*合计*], [*84*], [*488*], [*505*], [*总计 675 条定理/引理（含 187 条私有辅助引理），0 `sorry`*],
+      [*合计*], [*99*], [*512*], [*675*], [*总计 700 条定理/引理（含 188 条私有辅助引理），0 `sorry`*],
       table.hline(stroke: 1.1pt),
     )
     v(4pt)
     align(left, text(size: 8pt, fill: luma(80))[
-      注：#super[1] 含根目录 `Main.lean` 中的 46 项基础 Coord/Warp 检查与 `TemporalChecks.lean` 中的 95 项检查；#super[2] 对应 `GenericChecks.lean` 中覆盖公共协议、`ScoreAdapter`、`BodyModel` 与内容缓存的 61 项场景。
+      注：#super[1] 含根目录 `Main.lean` 中的 46 项基础 Coord/Warp 检查与 `TemporalChecks.lean` 中的 95 项检查；#super[2] 为 `PinBindingChecks.lean` 的 17 项与 `AnchorChecks.lean` 的 25 项；#super[3] 为 `GenericChecks.lean` 的 61 项与 `GridAnchorChecks.lean` 的 24 项。
     ])
   },
   caption: [NeumeCore 各模块分组的文件数、公开定理数与可执行检查项分布],
@@ -288,10 +293,11 @@ NeumeCore 的每个语义域尽量分为三类文件：`X.lean` 给出可执行�
 - `History`：游标物化正确、undo/redo 往返、有界重放、压缩保义与持久化恢复健全性。
 - `Resolve` 与 `CheckEngine`：patch 守恒、无短路完整错误聚合、probe 豁免边界与端口后写覆盖。
 - `Syllable` 与 `PhonologyRef`：删头晋升、出缝断组、派生解析往返与重定向保义。
-- `Pin` 与 `PinLifecycle`：base 的非干扰性和敏感性、单调世代门禁、probe 聚合及 repatch/replacePin 单边撤销。
+- `Pin` 与 `PinLifecycle`：base 的非干扰性和敏感性、普通意图与模型输出隔离、probe 聚合及 repatch/replacePin 单边撤销。
+- `PinTransfer`：历史寻址、原子移植、创作来源追踪与单边撤销。
 - `Output`：同阶段快照隔离、上游否决、下游失败保留上游投影、DAG 级联等价（`runCascadeGraph_eq_cascade`）以及 schema 双向隔离。
 - `Gestures`：统一 `SvsWorkspace` 上复合手势的跨层降级联动与一步撤销。
-- `Generic` 与 `Instances`：抽象状态转换精化、重新绑定不绕过适用性检查（`bind_accepted_iff`）、无音符离散资源主体 `BodyModel` 的双实现精化、产物验证门禁（`verify_ok_iff`）、DAG 单遍拓扑求值等价（`evaluateAll_eq_evaluate`）以及内容寻址缓存一致性（`cachedRun_spec`、`unaffected_stage_hit`）。
+- `Generic` 与 `Instances`：抽象状态转换精化、重新绑定不绕过适用性检查（`bind_accepted_iff`）、无音符离散资源主体 `BodyModel` 的双实现精化、产物验证门禁（`verify_ok_iff`）、Anchor 强制门禁不可绕过、DAG 单遍拓扑求值等价（`evaluateAll_eq_evaluate`）以及内容寻址缓存一致性（`cachedRun_spec`、`unaffected_stage_hit`）。
 
 这些定理的作用在于约束具体规则。它们共享同一份可执行定义，把底层坐标、身份、历史、领域干预与公共编排串成一条可检查的证据链；读者可以从所关心的编辑场景出发，追溯到支撑该行为的定义、前提与证明。
 
@@ -397,4 +403,4 @@ lake build
 lake exe neume_core
 ```
 
-第一条命令完成全部 84 个文件的编译与定理检验；第二条命令运行全部 505 项场景检查。定理与定义分别位于各模块的 `*Laws.lean` 和定义文件中，不依赖本文重新描述一份独立语义。
+第一条命令完成全部 99 个文件的编译与定理检验；第二条命令运行全部 675 项场景检查。定理与定义分别位于各模块的 `*Laws.lean` 和定义文件中，不依赖本文重新描述一份独立语义。
