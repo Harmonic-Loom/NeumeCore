@@ -83,6 +83,9 @@ inductive Error where
   | notAtTip
   | shortHistory
   | incompatibleGrid
+  | correspondenceUnavailable (note : ElemId)
+  | correspondenceMismatch (note : ElemId)
+  | duplicateSegment (index : Nat)
   deriving Repr, DecidableEq
 
 def replay : SvsWorkspace → SvsCommand → Except WorkspaceError (SvsWorkspace × SvsCommand) :=
@@ -213,7 +216,63 @@ structure Prepared where
   source : Address
   previous : Option Address
 
-def prepare (digest : PinBase → String) (session : Session) (request : Request) :
+structure Pronunciation where
+  dictionary : String
+  phonemes : List String
+
+abbrev Probe := SvsWorkspace → TrackId → ElemId → Option Pronunciation
+
+private def durationValues (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch)
+    (facts : Pronunciation) : Except Error (List SegmentDuration) := do
+  let .phonemeDurationV2 values := patch.payload | throw (.unsupported patch.pid)
+  let .ordinal anchor := patch.anchor | throw (.unsupported patch.pid)
+  if anchor.refs != [patch.noteId] || patch.trackId != track.id || patch.pinChannel? != some .duration ||
+      !patch.alignedIn track.space || !patch.semanticsImplemented track.extras then throw (.unsupported patch.pid)
+  let support ← (inspectSupport digest track.id track.notes none (some facts.dictionary) patch).mapError Error.pin
+  if support.decision != .accepted then throw (.staleBase patch.pid)
+  (expressible track.notes (fun _ => some facts.phonemes) patch.noteId patch.payload).mapError Error.pin
+  if values.isEmpty then throw .invalidPoints
+  let mut seen : List Nat := []
+  for value in values do
+    if seen.contains value.segment.index then throw (.duplicateSegment value.segment.index)
+    seen := value.segment.index :: seen
+  return values
+
+private def durationPlan (digest : PinBase → String) (probe : Probe) (tag : Tag) (source : SvsTrack)
+    (patch : SvsPatch) (workspace : SvsWorkspace) (request : Request) : Except Error Prepared := do
+  let some original := probe tag.snapshot source.id patch.noteId | throw (.correspondenceUnavailable patch.noteId)
+  let values ← durationValues digest source patch original
+  let track ← (Workspace.fetchTrack workspace request.track).mapError Error.workspace
+  let notes := SvsTrack.notes track
+  let some membership := findMembership (membershipsOf notes) request.note | throw (.pin (.unknownNote request.note))
+  let some current := probe workspace track.id request.note | throw (.correspondenceUnavailable request.note)
+  if original.phonemes != current.phonemes then throw (.correspondenceMismatch request.note)
+  let existing := track.patches.filter fun item => item.noteId == request.note && item.pinChannel? == some .duration
+  let (previous, prior) ← match existing with
+    | [] => pure (none, [])
+    | [old] => do
+      let prior ← durationValues digest track old current
+      pure (some (Address.mk request.cursor track.id old.pid), prior)
+    | _ => throw .ambiguousTarget
+  let moved := values.map fun value => { value with segment := segmentOf membership value.segment.index }
+  let mut combined := moved
+  if let .merge tolerance := request.mode then
+    if tolerance < 0 then throw .invalidTolerance
+    combined := prior
+    for value in moved do
+      match prior.find? (fun item => item.segment.index == value.segment.index) with
+      | none => combined := value :: combined
+      | some old =>
+        if !accepts tolerance old.durationTick value.durationTick then throw (.conflict value.segment.index)
+  let payload := PinPayload.phonemeDurationV2 (combined.mergeSort fun left right => left.segment.index ≤ right.segment.index)
+  let base ← (deriveBase track.id notes none (some current.dictionary) request.note (describe .phonemeDurationV2)).mapError Error.pin
+  let replacement := EditPatch.mkSvs request.fresh track.id request.note .duration (digest base) payload track.space.version
+  if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
+  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
+  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
+
+def prepare (digest : PinBase → String) (session : Session) (request : Request)
+    (probe : Probe := fun _ _ _ => none) :
     Except Error Prepared := do
   let history := session.history
   if request.cursor != history.cursor then throw (.history (.stalePin request.cursor history.cursor))
@@ -221,7 +280,11 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   if history.maxEdges < 2 then throw .shortHistory
   let tag ← locate session request.tag
   if tag.snapshot.tpqn != history.present.tpqn then throw .incompatibleGrid
-  let segment ← slice digest tag
+  let source ← (Workspace.fetchTrack tag.snapshot tag.source.track).mapError Error.workspace
+  let some patch := findAlivePatch source.patches tag.source.patch | throw (.pin (.patchNotAlive tag.source.patch))
+  if let .phonemeDurationV2 _ := patch.payload then
+    return ← durationPlan digest probe tag source patch history.present request
+  let segment ← extract digest source patch
   let channel := segment.kind.channel
   let track ← (Workspace.fetchTrack history.present request.track).mapError Error.workspace
   let some note := findNote (SvsTrack.notes track) request.note | throw (.pin (.unknownNote request.note))
@@ -244,9 +307,10 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
   return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
 
-def transplant (digest : PinBase → String) (session : Session) (request : Request) :
+def transplant (digest : PinBase → String) (session : Session) (request : Request)
+    (probe : Probe := fun _ _ _ => none) :
     Except Error Session := do
-  let plan ← prepare digest session request
+  let plan ← prepare digest session request probe
   let next ← (History.run replay session.history plan.command (some request.cursor)
     (some "pin_transfer")).mapError Error.history
   let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩

@@ -1,4 +1,5 @@
 import NeumeCore.SVS.Workspace
+import NeumeCore.Editing.WarpProvider
 import NeumeCore.Generic.PinBinding
 import NeumeCore.Generic.CheckPipeline
 import NeumeCore.Generic.Repatch
@@ -266,6 +267,42 @@ def expressibleOrRedirect {Ph : Type} (notes : List PinNote) (notePhonemes : Not
 -- 5. Lowering（`Neume.Pin.Lower`）与 `loweredPins` 回退规则
 -- ============================================================
 
+inductive FrameIntent where
+  | point (channel : PinChannel) (frame value : Coord)
+  | duration (segment : SegmentRef) (start length : Coord)
+  deriving Repr, DecidableEq
+
+inductive ProjectionFailure where
+  | invalid (reason : LifecycleError)
+  | unsupported (schema : PayloadSchema)
+  | missingStart (segment : SegmentRef)
+  | uncovered (tick : Coord)
+  | collapsed (segment : SegmentRef)
+  deriving Repr, DecidableEq
+
+def projectIntent {Ph : Type} (warp : Warp) (notes : List PinNote) (probe : NotePhonemes Ph)
+    (startOf : SegmentRef → Option Coord) (noteId : ElemId) (payload : PinPayload) :
+    Except ProjectionFailure (List FrameIntent) := do
+  let (effective, _) ← (expressibleOrRedirect notes probe noteId payload).mapError ProjectionFailure.invalid
+  let frameAt := fun tick => match Warp.evalAt warp tick with
+    | some frame => Except.ok frame
+    | none => Except.error (ProjectionFailure.uncovered tick)
+  match effective with
+  | .scorePitchV2 points | .pitchOffsetV2 points =>
+    let some note := findNote notes noteId | throw (.invalid (.unknownNote noteId))
+    points.mapM fun (offset, value) => do
+      let frame ← frameAt ((note.startTick : Coord) + offset)
+      let channel := if effective.schema == .scorePitchV2 then PinChannel.pitch else PinChannel.pitchOffset
+      return .point channel frame value
+  | .phonemeDurationV2 values =>
+    values.mapM fun value => do
+      let some start := startOf value.segment | throw (.missingStart value.segment)
+      let first ← frameAt start
+      let last ← frameAt (start + value.durationTick)
+      if last ≤ first then throw (.collapsed value.segment)
+      return .duration value.segment first (last - first)
+  | _ => throw (.unsupported effective.schema)
+
 structure ResolvedPin where
   patchId : String
   channel : PinChannel
@@ -326,7 +363,7 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
   else
     match pin.payload with
     | .modelOutputV1 channel payload feature =>
-        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature⟩)
+        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature, .identity⟩)
     | .pitchPointsV1 pts => .ok (.pitchPoints pts)
     | .pitchCurveV1 pts => .ok (.pitchCurve pts)
     | .phonemeDurationV1 durs => .ok (.phonemeDuration durs)
@@ -441,14 +478,8 @@ def inspectSupport (digest : PinBase → String) (trackId : TrackId) (notes : Li
     | throw (.channelPayloadMismatch .pitch patch.payload.schema)
   let descriptor ← describePayload channel patch.payload
   let fresh ← deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId descriptor
-  let adapter : Generic.PinBinding.Adapter TrackId PinPayload ElemId String PinBase Unit LifecycleError :=
-    { align := fun _ _ position => [position]
-      project := fun current _ _ _ => digest current
-      accepts := fun expected actual => Generic.PinBinding.exactSupport actual expected
-      applicable := fun _ _ _ _ => .ok ()
-      artifactKey := fun _ _ _ => () }
-  return Generic.PinBinding.inspectBinding adapter
-    ⟨patch.trackId, patch.payload, patch.noteId, patch.baseDigest⟩ fresh
+  return Generic.PinBinding.inspectAligned patch.noteId patch.noteId patch.baseDigest (digest fresh)
+    (fun expected actual => Generic.PinBinding.exactSupport actual expected) (fun _ => .ok ())
 
 def adjudicateOne (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
     (voicebankDigest phonologyDigest : Option String) (patch : SvsPatch)
@@ -466,6 +497,18 @@ def adjudicateOne (digest : PinBase → String) (trackId : TrackId) (notes : Lis
     | .error (.unknownNote _) => issue .identityUnavailable
     | .error reason => issue reason
     | .ok evidence => if evidence.decision == .accepted then none else issue .baseChanged
+
+def projectPatch {Ph : Type} (digest : PinBase → String) (track : SvsTrack)
+    (voicebank phonology : Option String) (probe : NotePhonemes Ph) (warp : Warp)
+    (startOf : SegmentRef → Option Coord) (patchId : PatchId) :
+    Except ProjectionFailure (List FrameIntent) := do
+  let some patch := track.patches.find? (fun item => item.pid == patchId)
+    | throw (.invalid (.patchNotAlive patchId))
+  if !patch.alignedIn track.space then throw (.invalid .identityUnavailable)
+  let notes := SvsTrack.notes track
+  if let some issue := adjudicateOne digest track.id notes voicebank phonology patch track.extras then
+    throw (.invalid issue.reason)
+  projectIntent warp notes probe startOf patch.noteId patch.payload
 
 /-- 严格对照 `Neume.Identity.adjudicate/4`：过滤掉 `model_output_v1` 并聚合全部冲突条目。 -/
 def adjudicate (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)

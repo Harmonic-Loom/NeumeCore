@@ -61,7 +61,7 @@ theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
   have hadj : adjudicateOne digest trackId notesAfter none none patch extras = none := by
     unfold adjudicateOne inspectSupport
     rw [hpay]
-    simp [Generic.PinBinding.inspectBinding, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision,
+    simp [Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision,
       bind, Except.bind, pure, Except.pure, PinPayload.isModelOutput, hsem, hch, describePayload, deriveBase, describe,
       hfind, deriveScoreRegionV1, hdig, left]
   exact ⟨hexp, hadj⟩
@@ -145,7 +145,7 @@ theorem splitNote_correspondence_triggers_conflict
       channel := some .duration
       reason := .baseChanged }
   refine ⟨issue, ?_, rfl⟩
-  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectBinding, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdesc, hbase, hbeq, issue]
+  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdesc, hbase, hbeq, issue]
 
 -- ============================================================
 -- 2. MergeNotes：内容原样、原生 transport 重定签并报告
@@ -230,7 +230,7 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
       channel := some .pitch
       reason := .baseChanged }
   refine ⟨issue, ?_, rfl⟩
-  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectBinding, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdescOk, hbase, hbeq, issue]
+  simp [adjudicateOne, inspectSupport, Generic.PinBinding.inspectAligned, Generic.PinBinding.Evidence.decision, bind, Except.bind, pure, Except.pure, hnotOut, hsem, hch, hdescOk, hbase, hbeq, issue]
 
 /-- 合并后两条同通道 pin 都落到 `into`：若其中一条是 `modelOutputV1`，`Lower` 必须拒绝。 -/
 theorem mergeNotes_relocated_output_collision_triggers_ambiguous

@@ -1,4 +1,6 @@
-# 从旧分支移植一笔音高修改
+# 从旧分支移植点列或音素时长修改
+
+PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源标签快照和当前目标调用 `Probe`。两侧必须提供相同的音素序列，仅长度相同不够。以各自词典校验已有摘要，按目标组重建引用并签名；时长保留 tick，按音素下标合并，容差内保留目标值。与点列共用一条历史边、来源记录和撤销路径。
 
 这是 ADR-001 的点列移植实验。入口为 `NeumeCore/SVS/PinTransfer.lean`，可执行样例为 `NeumeCore/Checks/PinTransferChecks.lean`。
 

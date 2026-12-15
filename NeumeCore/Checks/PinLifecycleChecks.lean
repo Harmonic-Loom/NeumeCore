@@ -4,7 +4,7 @@ import NeumeCore.SVS.PinLifecycleLaws
 /-!
 # NeumeCore.PinLifecycleChecks
 
-D4 Pin 生命周期编排的可执行检查（29 项）：
+D4 Pin 生命周期编排的可执行检查（34 项）：
 - `describePayload` 通道隔离；
 - `phonology_digest` 缺失门禁、`modelOutputV1` 提取拒绝、`mountBase` schema 校验；
 - `expressible` 全 schema 界内/handle/ref 校验；
@@ -325,6 +325,32 @@ def run : IO Unit := do
        other == Workspace.fetchTrack both.present "other" &&
          vocal.toOption.map (fun track => track.patches.map EditPatch.pid) == some ["fresh"]) true
 
-  IO.println "All 29 NeumeCore PinLifecycle checks passed."
+  let .ok steady := WarpProvider.tempoWarp [(0, 120000)] 100 480 960 | throw (IO.userError "steady tempo")
+  let .ok slower := WarpProvider.tempoWarp [(0, 120000), (480, 60000)] 100 480 960
+    | throw (IO.userError "tempo change")
+  let relative := PinPayload.pitchOffsetV2 [(48, -2)]
+  let project := fun warp payload => projectIntent warp notes npTwo (fun _ => none) "n1b" payload
+  check "PL30 local ticks shift to different exact frames without retuning"
+    ((project steady relative).toOption, (project slower relative).toOption)
+    (some [.point .pitchOffset 55 (-2)], some [.point .pitchOffset 60 (-2)])
+  let duration := PinPayload.phonemeDurationV2 [⟨⟨"n1", 0, 0⟩, 96⟩]
+  check "PL31 duration across tempo boundary uses both endpoints"
+    (projectIntent slower notes npTwo (fun _ => some 432) "n1" duration).toOption
+    (some [.duration ⟨"n1", 0, 0⟩ 45 15])
+  check "PL32 missing start is not silently replaced by note onset"
+    (match projectIntent steady notes npTwo (fun _ => none) "n1" duration with
+     | .error (.missingStart _) => true | _ => false) true
+  check "PL33 regrouped duration uses the redirected reference for alignment"
+    (projectIntent slower brokenGroupNotes npTwo (fun segment =>
+      if segment.unit == "n1b" then some 528 else none) "n1b" driftedDurPayload).toOption
+    (some [.duration ⟨"n1b", 0, 0⟩ 60 20])
+  let .ok live := Workspace.fetchTrack (mkWorkspace [] notes) "vocal" | throw (IO.userError "track")
+  let mounted := EditPatch.mkSvs "dur" "vocal" "n1b" .duration oldCoDigest driftedDurPayload live.space.version
+  let render := fun dictionary => projectPatch testDigest { live with patches := [mounted] }
+    none (some dictionary) npTwo slower (fun _ => some 528) "dur"
+  check "PL34 frame projection respects correspondence support before applying duration"
+    ((render "ph/1").toOption, (match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false))
+    (some [.duration ⟨"n1", 1, 0⟩ 60 20], true)
+  IO.println "All 34 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

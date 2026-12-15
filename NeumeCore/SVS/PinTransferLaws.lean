@@ -22,13 +22,13 @@ theorem remember_history {session tagged : Session} {address : Address} {name te
 theorem transplant_undo {digest : PinBase → String} {session result : Session} {request : Request}
     {sem : Nat → SvsWorkspace} (valid : History.Valid replay sem session.history)
     (window : 2 ≤ session.history.maxEdges) (tip : session.history.cursor = session.history.seq)
-    (done : transplant digest session request = .ok result) :
+    {probe : Probe} (done : transplant digest session request probe = .ok result) :
     result.history.seq = session.history.seq + 1 ∧ result.history.cursor = session.history.seq + 1 ∧
     ∃ restored, History.undo replay result.history = .ok restored ∧
       restored.present = session.history.present := by
   unfold transplant at done
   simp only [bind, Except.bind, pure, Except.pure, Except.mapError] at done
-  cases planned : prepare digest session request with
+  cases planned : prepare digest session request probe with
   | error reason => simp [planned] at done
   | ok plan =>
     rw [planned] at done

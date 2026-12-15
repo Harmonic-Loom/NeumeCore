@@ -195,6 +195,34 @@ def run : IO Unit := do
   check "PT33 invalid tolerance and stale identity remain errors"
     (failed (matchesFeature (.within (-1)) reference reference) .invalidTolerance &&
       failed (slice (fun _ => "wrong") finalTag) (.staleBase "copy"))
-  IO.println "All 33 NeumeCore PinTransfer checks passed."
+  let signature := fun (base : PinBase) => reprStr base
+  let duration := fun (name note : String) (ticks : Int) => do
+    let base ← deriveBase "lead" (SvsTrack.notes track) none (some "dict") note (describe .phonemeDurationV2)
+    return EditPatch.mkSvs name "lead" note .duration (signature base)
+      (.phonemeDurationV2 [⟨⟨note, 0, 0⟩, ticks⟩]) track.space.version
+  let original ← requireOk (duration "dur" "a" 96)
+  let destination ← requireOk (duration "old" "b" 97)
+  let initial ← requireOk (edit { history := History.new score 10 3 } (.attachPatches [original, destination]))
+  let taggedDuration ← requireOk (remember initial ⟨1, "lead", "dur"⟩ "duration" "")
+  let move : Request := ⟨"duration", 1, "lead", "b", "newDur", .replace⟩
+  let same : Probe := fun _ _ _ => some ⟨"dict", ["k", "a"]⟩
+  let changedPhone : Probe := fun _ _ note => some ⟨"dict", [if note == "a" then "k" else "s", "a"]⟩
+  check "PT34 duration requires correspondence even at equal length"
+    (failed (transplant signature taggedDuration move) (.correspondenceUnavailable "a") &&
+      failed (transplant signature taggedDuration move changedPhone) (.correspondenceMismatch "b"))
+  let replacedDuration ← requireOk (transplant signature taggedDuration move same)
+  let actual ← requireOk (Workspace.fetchTrack replacedDuration.history.present "lead")
+  let expectedDuration ← requireOk (duration "newDur" "b" 96)
+  check "PT35 duration rebinds and signs the target" (actual.patches == [original, expectedDuration])
+  let reverted ← requireOk (History.undo replay replacedDuration.history)
+  check "PT36 duration provenance and atomic undo" (reverted.present == initial.history.present &&
+    (lineage replacedDuration ⟨2, "lead", "newDur"⟩).length == 1)
+  let mergedDuration ← requireOk (transplant signature taggedDuration { move with mode := .merge 1 } same)
+  let mergedTrack ← requireOk (Workspace.fetchTrack mergedDuration.history.present "lead")
+  let retained ← requireOk (duration "newDur" "b" 97)
+  check "PT37 duration merge retains destination only within tolerance"
+    (mergedTrack.patches == [original, retained] &&
+      failed (transplant signature taggedDuration { move with mode := .merge 0 } same) (.conflict 0))
+  IO.println "All 37 NeumeCore PinTransfer checks passed."
 
 end NeumeCore.PinTransferChecks

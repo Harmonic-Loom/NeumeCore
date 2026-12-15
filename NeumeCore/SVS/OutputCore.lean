@@ -1,4 +1,5 @@
 import NeumeCore.Generic.PinBinding
+import NeumeCore.Temporal.Warp
 import NeumeCore.SVS.Pin
 
 /-!
@@ -107,6 +108,7 @@ structure OutputPin where
   baseDigest : String
   payload : OutputPayload
   feature : Option (OutputBase × Coord) := none
+  frameWarp : Warp := .identity
   deriving Repr, DecidableEq
 
 abbrev ProjectionTable := List (ElemId × Except OutputConflictReason OutputProjection)
@@ -357,12 +359,31 @@ def conflictEntry (channel : OutputChannel) (patchId : Option String) (noteId : 
     noteId := some noteId
     reason := reason }
 
-def acceptsFrames (reference observed : OutputBase) (tolerance : Coord) : Bool :=
+private def coversTranslation (start stop delta : Coord) (warp : Warp) : Bool := Id.run do
+  match warp with
+  | .identity => return delta == 0
+  | .pieces pieces =>
+    let mut cursor := start
+    for piece in pieces do
+      if piece.oldStop < start || stop < piece.oldStart then continue
+      if piece.oldStart ≥ piece.oldStop || piece.oldStart > cursor ||
+          (cursor != start && piece.oldStart != cursor) ||
+          piece.newStart != piece.oldStart + delta || piece.newStop != piece.oldStop + delta then
+        return false
+      cursor := piece.oldStop
+    return decide (stop ≤ cursor)
+
+def acceptsFrames (reference observed : OutputBase) (tolerance : Coord)
+    (warp : Warp := .identity) : Bool :=
   match reference.values, observed.values with
   | .pitch before, .pitch after =>
     reference.channel == .pitch && decide (0 ≤ tolerance) &&
-      { reference with values := observed.values } == observed &&
+      { reference with values := observed.values, startFrame := observed.startFrame, endFrame := observed.endFrame } == observed &&
       !before.isEmpty && before.length == after.length &&
+      reference.endFrame - reference.startFrame == Int.ofNat before.length &&
+      observed.endFrame - observed.startFrame == Int.ofNat after.length &&
+      coversTranslation reference.startFrame reference.endFrame
+        (observed.startFrame - reference.startFrame : Int) warp &&
       (before.zip after).all fun (left, right) =>
         decide (left ≤ right + tolerance ∧ right ≤ left + tolerance)
   | _, _ => false
@@ -387,7 +408,7 @@ def checkPinOutput (digest : OutputBase → String) (channel : OutputChannel)
     | none => Generic.PinBinding.exactSupport
     | some (reference, tolerance) => fun expected _ =>
         pin.channel == channel && channel == .pitch && digest reference == expected &&
-          acceptsFrames reference proj.base tolerance
+          acceptsFrames reference proj.base tolerance pin.frameWarp
   checkOutput channel pin.payload proj pin.baseDigest (digest proj.base) accepts
 
 def mergeLoop (digest : OutputBase → String) (upstreamClean : Bool)
