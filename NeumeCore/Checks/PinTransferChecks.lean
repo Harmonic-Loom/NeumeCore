@@ -248,6 +248,52 @@ def run : IO Unit := do
   let changed := regenerate (generation 1) reference 4
   let fragment : Fragment := { track := "lead", notes := ["a"] }
   let runGraph := generation 1
+  let compareNames := fun (workspace : SvsWorkspace) =>
+    (Workspace.fetchTrack workspace "lead").toOption.bind (·.name)
+  let names ← requireOk (compareOperation chained revised.history.cursor compareNames)
+  check "PT61 archived operation comparison follows its parent"
+    (names.before == some "take two" && names.after == some "revision")
+  let branchChange ← requireOk (compareOperation sibling twin.node id)
+  check "PT62 fork diff is not against the preceding sequence number"
+    (branchChange.before == restored.present && branchChange.before != result.history.present &&
+      branchChange.after == sibling.history.present)
+  let oldRef : FragmentRef := ⟨target.node, { fragment with notes := ["b"] }⟩
+  let newRef : FragmentRef := ⟨copy.node, fragment⟩
+  let deltaPoints ← requireOk (compareObservations chained oldRef newRef fun ref _ =>
+    some (if ref == oldRef then baseline else changed))
+  check "PT63 aligned observations report exact signed deltas"
+    (deltaPoints == baseline.points.map (fun point => (point.1, (1/2 : Coord))))
+  check "PT64 missing and incompatible observations are distinct"
+    (failed (compareObservations chained oldRef newRef fun _ _ => none) (.missingObservation oldRef.node) &&
+      failed (compareObservations chained oldRef newRef fun ref _ =>
+        some (if ref == oldRef then baseline else { changed with points := [] })) .incomparable)
+  let citation : Editing.Annotation FragmentRef := ⟨"源自旧片段，手动复现", some oldRef⟩
+  let inspired ← requireOk (citeFragment chained newRef citation)
+  check "PT65 manual reference is not a transfer or generation edge"
+    (citationsAt inspired newRef == [(citation, .available oldRef)] && inspired.history == chained.history &&
+      inspired.origins == chained.origins && runGraph.fragmentInputs fragment inspired reader == runGraph.fragmentInputs fragment chained reader)
+  let lostRef := { oldRef with fragment := { fragment with notes := ["absent"] } }
+  let uncertain := { citation with source := some lostRef }
+  let withLost ← requireOk (citeFragment inspired newRef uncertain)
+  check "PT66 missing fragment does not erase free text or retarget"
+    (citationsAt withLost newRef == [(uncertain, .unavailable lostRef), (citation, .available oldRef)] &&
+      failed (citeFragment chained lostRef citation) (.pin (.unknownNote "absent")))
+  let absoluteReq := { request with cursor := dual.cursor, fresh := "abs", mode := .replace }
+  let offsetReq := { absoluteReq with tag := "bend", fresh := "rel" }
+  let group ← requireOk (transplantMany digest tagged [absoluteReq, offsetReq])
+  let groupTrack ← requireOk (Workspace.fetchTrack group.history.present "lead")
+  check "PT67 two selected channels share one commit with separate sources"
+    (group.history.seq == tagged.history.seq + 1 && group.origins.map (·.request.tag) == ["take", "bend"] &&
+      groupTrack.patches.map (·.pid) == ["delta", "abs", "rel"])
+  let beforeGroup ← requireOk (History.undo replay group.history)
+  let afterGroup ← requireOk (History.redo replay beforeGroup)
+  check "PT68 grouped transfer undoes and replays as a unit"
+    (beforeGroup.present == dual.present && afterGroup.present == group.history.present)
+  check "PT69 empty and colliding selections are rejected"
+    (failed (transplantMany digest tagged []) .emptySelection &&
+      failed (transplantMany digest tagged [absoluteReq, { absoluteReq with fresh := "other" }]) .ambiguousTarget)
+  check "PT70 a later invalid selection cannot commit a prefix"
+    (failed (transplantMany digest tagged [absoluteReq, { offsetReq with tag := "missing" }]) (.unknownTag "missing"))
   let report := runGraph.fragmentInputs fragment chained reader
   check "PT56 shared inputs appear once by node, in graph order"
     (report.map (fun row => row.1.val) == [0, 1, 2, 3, 4] && report.map Prod.snd == runGraph.inputOrigins 4 chained reader)

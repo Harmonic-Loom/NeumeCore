@@ -63,11 +63,11 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **612 项检查**（含 5 项 Pin 提交边界回归及 60 项 Pin 移植与标注实验）：
+可执行程序运行 **624 项检查**（含 5 项 Pin 提交边界回归及 70 项 Pin 移植与标注实验）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
-- **46 项** 泛型分支 History（含多 frontier `squash`、8 类畸形 `restore` 拦截与 100 步压力回路）检查（`HistoryChecks.lean`）；
+- **47 项** 泛型分支 History（含多 frontier `squash`、8 类畸形 `restore` 拦截与 100 步压力回路）检查（`HistoryChecks.lean`）；
 - **52 项** Track / Workspace / Command 与 `History Workspace Command` 端到端闭环检查（`WorkspaceChecks.lean`）；
 - **22 项** Coconut Render Resolve 两阶段检查、无短路聚合、`:probe` 豁免、fanout/覆盖折叠与传输幂等检查（`ResolveChecks.lean`）；
 - **10 项** Neume D1 显式 melisma 分组、删头晋升、出缝断组与拆分并组检查（`SyllableChecks.lean`）；
@@ -75,9 +75,9 @@ lake exe neume_core
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
 - **34 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）； `projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测。
-- **60 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
+- **70 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
 - **17 项** New Pin 核心检查，普通 Pin 的 probe 与点列移植共用 `inspectSupport`（`PinBindingChecks.lean`）：缓存过期不等于意图失效；对齐歧义保留候选；`inspectScope` 按输入顺序保留全部证据，区分单笔阻断与联合冲突。`explain` 保留新旧产物键及绑定证据，`review` 只投影裁决与过期标志。
-- **31 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚和容差。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝。
+- **32 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚和容差。`RenderContext.frameWarp` 仅用于本次渲染，不随工程保存；恢复后由宿主提供，自动生成不得调用 `outputRepatch` 刷新锚。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝。
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
 - **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、
@@ -89,7 +89,7 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **92 个 `.lean` 文件**，包含 **498 条公开定理**（含私有辅助引理共 **685 条**）。
+当前共 **93 个 `.lean` 文件**，包含 **505 条公开定理**（含私有辅助引理共 **693 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
@@ -213,7 +213,7 @@ lake exe neume_core
 
 ## 不可省略的语义
 
-`fragmentInputs` 与 `operationImpact` 按生成节点聚合，不把参考标注当作计算边。`Generation.inputOrigins` 按真实父链追溯当前值，区分最近变化、基线、不匹配、证据缺失和派生产物。`Editing.OperationArchive` 只依赖 `History`，按实际父节点记录操作并复用历史重放。`PinTransfer.revisit` 可只读重访会话归档中的普通编辑和移植，不受撤销窗口压缩影响。浏览只提供候选，操作标注允许纯文本及可选来源，失联不丢原文。标注与标签不改变历史；从历史快照提取 `scorePitchV2`、`pitchOffsetV2` 或已核对音素对应的 `phonemeDurationV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pin 移植实验](docs/PIN_TRANSFER.md)。
+`compareOperation` 按实际父节点对比，`citeFragment` 不写计算依赖，`transplantMany` 将显式选择的多项移植提交为一条历史边。`fragmentInputs` 与 `operationImpact` 按生成节点聚合，不把参考标注当作计算边。`Generation.inputOrigins` 按真实父链追溯当前值，区分最近变化、基线、不匹配、证据缺失和派生产物。[OperationArchive](NeumeCore/Editing/OperationArchive.lean) 与 [Annotation](NeumeCore/Editing/Annotation.lean) 分别承担重访和来源标注。`Editing.OperationArchive` 只依赖 `History`，按实际父节点记录操作并复用历史重放。`PinTransfer.revisit` 可只读重访会话归档中的普通编辑和移植，不受撤销窗口压缩影响。浏览只提供候选，操作标注允许纯文本及可选来源，失联不丢原文。标注与标签不改变历史；从历史快照提取 `scorePitchV2`、`pitchOffsetV2` 或已核对音素对应的 `phonemeDurationV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pin 移植实验](docs/PIN_TRANSFER.md)。
 
 SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校验预期游标，禁止直接提交外部计划；提交错误保留底层原因。详见 [ADR-001](docs/ADR-001-EDITING.md)。
 

@@ -63,12 +63,24 @@ structure Origin where
   request : Request
   deriving Repr, DecidableEq
 
+structure Fragment where
+  track : TrackId
+  notes : List ElemId
+  channels : Option (List PinChannel) := none
+  deriving Repr, DecidableEq
+
+structure FragmentRef where
+  node : NodeId
+  fragment : Fragment
+  deriving Repr, DecidableEq
+
 structure Session where
   history : SvsHistory
   tags : List Tag := []
   origins : List Origin := []
   archive : Editing.OperationArchive SvsWorkspace SvsCommand := {}
   annotations : List (NodeId × Editing.Annotation NodeId) := []
+  fragmentNotes : List (FragmentRef × Editing.Annotation FragmentRef) := []
   deriving Repr, DecidableEq
 
 inductive Error where
@@ -89,6 +101,11 @@ inductive Error where
   | correspondenceUnavailable (note : ElemId)
   | correspondenceMismatch (note : ElemId)
   | duplicateSegment (index : Nat)
+  | noParent (node : NodeId)
+  | missingObservation (node : NodeId)
+  | incomparable
+  | emptySelection
+  | invalidPlan
   deriving Repr, DecidableEq
 
 def replay : SvsWorkspace → SvsCommand → Except WorkspaceError (SvsWorkspace × SvsCommand) :=
@@ -198,12 +215,6 @@ def factOrigin (session : Session) (reader : FactReader) (fact : Fact) : FactOri
 def Generation.inputOrigins (run : Generation) (node : Fin run.graph.size)
     (session : Session) (reader : FactReader := {}) : List (Fact × FactOrigin) :=
   (run.inputs node).map fun fact => (fact, factOrigin session reader fact)
-
-structure Fragment where
-  track : TrackId
-  notes : List ElemId
-  channels : Option (List PinChannel) := none
-  deriving Repr, DecidableEq
 
 def Fragment.selects (fragment : Fragment) : Fact → Bool
   | .output track note channel => track == fragment.track && fragment.notes.contains note &&
@@ -383,5 +394,79 @@ def transplant (digest : PinBase → String) (session : Session) (request : Requ
     (some "pin_transfer")).mapError Error.history
   let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩
   return { advance session next plan.command (some "pin_transfer") with origins := edge :: session.origins }
+
+structure Comparison (Value : Type) where
+  before : Value
+  after : Value
+  deriving Repr, DecidableEq
+
+def compareStates {Value : Type} (session : Session) (left right : NodeId)
+    (observe : SvsWorkspace → Value) : Except Error (Comparison Value) := do
+  let before ← revisit session left
+  let after ← revisit session right
+  return ⟨observe before, observe after⟩
+
+def compareOperation {Value : Type} (session : Session) (node : NodeId)
+    (observe : SvsWorkspace → Value) : Except Error (Comparison Value) := do
+  let _ ← revisit session node
+  let some parent := session.archive.parentOf session.history node | throw (.noParent node)
+  compareStates session parent node observe
+
+def resolveFragment (session : Session) (ref : FragmentRef) : Except Error SvsWorkspace := do
+  let workspace ← revisit session ref.node
+  let fragment := ref.fragment
+  if fragment.notes.isEmpty || fragment.channels == some [] then throw .emptySelection
+  let track ← (Workspace.fetchTrack workspace fragment.track).mapError Error.workspace
+  for note in fragment.notes do
+    if (findNote (SvsTrack.notes track) note).isNone then throw (.pin (.unknownNote note))
+  return workspace
+
+def compareObservations (session : Session) (left right : FragmentRef)
+    (observe : FragmentRef → SvsWorkspace → Option Slice) : Except Error Points := do
+  let first ← resolveFragment session left
+  let second ← resolveFragment session right
+  let some before := observe left first | throw (.missingObservation left.node)
+  let some after := observe right second | throw (.missingObservation right.node)
+  let offsets := before.points.map Prod.fst
+  if before.kind != after.kind || offsets != after.points.map Prod.fst || offsets.isEmpty ||
+      !decide (offsets.Pairwise (· < ·)) then throw .incomparable
+  return before.points.zipWith (fun old new => (old.1, new.2 - old.2)) after.points
+
+def citeFragment (session : Session) (subject : FragmentRef) (note : Editing.Annotation FragmentRef) :
+    Except Error Session := do
+  let _ ← resolveFragment session subject
+  return { session with fragmentNotes := (subject, note) :: session.fragmentNotes }
+
+def citationsAt (session : Session) (subject : FragmentRef) :
+    List (Editing.Annotation FragmentRef × Editing.SourceStatus FragmentRef) :=
+  session.fragmentNotes.filterMap fun (ref, note) => if ref == subject then
+    some (note, note.status fun source => (resolveFragment session source).toOption.isSome) else none
+
+def prepareMany (digest : PinBase → String) (session : Session) (requests : List Request)
+    (probe : Probe := fun _ _ _ => none) : Except Error (SvsCommand × List (Prepared × Request)) := do
+  if requests.isEmpty then throw .emptySelection
+  let mut slots := []
+  let mut discards := []
+  let mut patches := []
+  let mut origins := []
+  for request in requests do
+    let plan ← prepare digest session request probe
+    let .repatchPatches removed [patch] _ := plan.command | throw .invalidPlan
+    let slot := (request.track, request.note, patch.pinChannel?)
+    if slots.contains slot then throw .ambiguousTarget
+    slots := slot :: slots
+    discards := removed ++ discards
+    patches := patch :: patches
+    origins := (plan, request) :: origins
+  let command : SvsCommand := .repatchPatches discards.reverse patches.reverse "PinTransfer"
+  return (command, origins.reverse)
+
+def transplantMany (digest : PinBase → String) (session : Session) (requests : List Request)
+    (probe : Probe := fun _ _ _ => none) : Except Error Session := do
+  let (command, origins) ← prepareMany digest session requests probe
+  let next ← edit session command (some session.history.cursor) (some "pin_transfer")
+  let edges := origins.map fun (plan, request) =>
+    Origin.mk plan.source ⟨next.history.cursor, request.track, request.fresh⟩ plan.previous request
+  return { next with origins := edges ++ session.origins }
 
 end NeumeCore.PinTransfer

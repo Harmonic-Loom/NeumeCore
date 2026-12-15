@@ -300,17 +300,17 @@ def run : IO Unit := do
   let render := fun packet pin => merge testDigest packet [("n1", pin)]
   let accepted := render regenerated anchored
   let shifted := { regenerated with frameOffset := 22 }
-  let translated := { anchored with frameWarp := .pieces [⟨10, 14, 22, 26⟩, ⟨14, 22, 26, 34⟩] }
-  let moved := render shifted translated
+  let translated : RenderContext := { frameWarp := fun _ _ => .pieces [⟨10, 14, 22, 26⟩, ⟨14, 22, 26, 34⟩] }
+  let moved := merge testDigest shifted [("n1", anchored)] translated
   check "D05ac explicit translation preserves the original feature and user edit"
     (moved.entries.isEmpty && moved.values == accepted.values && moved.values != shifted.values) true
   check "D05ad equal endpoints cannot mask resampling or a gap"
     ([Warp.pieces [⟨10, 14, 22, 27⟩, ⟨14, 22, 27, 34⟩], .pieces [⟨10, 14, 22, 26⟩, ⟨15, 22, 27, 34⟩],
       .pieces [⟨10, 15, 22, 27⟩, ⟨14, 22, 26, 34⟩]].all fun warp =>
-        !(render shifted { anchored with frameWarp := warp }).entries.isEmpty) true
+        !(merge testDigest shifted [("n1", anchored)] { frameWarp := fun _ _ => warp }).entries.isEmpty) true
   check "D05ae translation cannot bypass signature or tolerance"
-    (!(render shifted { translated with baseDigest := "stale" }).entries.isEmpty &&
-      !(render shifted { translated with feature := some (pitchProjN1.base, 1/3) }).entries.isEmpty) true
+    (!(merge testDigest shifted [("n1", { anchored with baseDigest := "stale" })] translated).entries.isEmpty &&
+      !(merge testDigest shifted [("n1", { anchored with feature := some (pitchProjN1.base, 1/3) })] translated).entries.isEmpty) true
   check "D05u inclusive tolerance accepts regenerated frames and applies user values"
     (accepted.entries.isEmpty && accepted.values != regenerated.values) true
   check "D05v strict default and narrower tolerance reject drift"
@@ -363,6 +363,14 @@ def run : IO Unit := do
   check "D05ab history restore and redo preserve signed feature and replay behavior"
     (written.seq == 1 && undone.present == score && restored.present == written.present &&
       recovered == replayed.2 && render regenerated recovered == accepted && !(render farther recovered).entries.isEmpty) true
-  IO.println "All 28 NeumeCore Output checks passed."
+  let producer : OutputProducer := { runDuration := .ok durPacket, runPitch := fun _ => .ok shifted }
+  let .ok transported := runPipeline testDigest producer [] [("n1", recovered)] translated
+    | throw (IO.userError "transport after restore")
+  let .ok unaligned := runPipeline testDigest producer [] [("n1", recovered)]
+    | throw (IO.userError "render without evidence")
+  check "D05af restored pins accept per-render evidence without retaining it"
+    (transported.entries.isEmpty && transported.values == moved.values &&
+      !unaligned.entries.isEmpty && unaligned.values == shifted.values) true
+  IO.println "All 32 NeumeCore Output checks passed."
 
 end NeumeCore.OutputChecks

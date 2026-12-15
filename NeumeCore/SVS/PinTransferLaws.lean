@@ -63,4 +63,38 @@ theorem annotate_preserves_edit {session updated : Session} {subject : NodeId}
     subst updated
     exact ⟨rfl, rfl, rfl, rfl⟩
 
+theorem citeFragment_independent {session updated : Session} {subject : FragmentRef}
+    {note : Editing.Annotation FragmentRef} (saved : citeFragment session subject note = .ok updated)
+    (run : Generation) (fragment : Fragment) (reader : FactReader) (operation : NodeId) :
+    updated.history = session.history ∧ updated.origins = session.origins ∧
+    run.fragmentInputs fragment updated reader = run.fragmentInputs fragment session reader ∧
+    run.operationImpact updated operation reader = run.operationImpact session operation reader := by
+  cases observed : resolveFragment session subject with
+  | error reason => simp [citeFragment, observed, bind, Except.bind] at saved
+  | ok snapshot =>
+    simp [citeFragment, observed, bind, Except.bind, pure, Except.pure] at saved
+    subst updated
+    exact ⟨rfl, rfl, rfl, rfl⟩
+
+theorem transplantMany_undo {digest : PinBase → String} {session result : Session}
+    {requests : List Request} {probe : Probe} {sem : Nat → SvsWorkspace}
+    (valid : History.Valid replay sem session.history) (window : 2 ≤ session.history.maxEdges)
+    (tip : session.history.cursor = session.history.seq)
+    (done : transplantMany digest session requests probe = .ok result) :
+    result.history.seq = session.history.seq + 1 ∧ result.history.cursor = session.history.seq + 1 ∧
+    ∃ restored, History.undo replay result.history = .ok restored ∧
+      restored.present = session.history.present := by
+  cases planned : prepareMany digest session requests probe with
+  | error reason => simp [transplantMany, planned, bind, Except.bind] at done
+  | ok pair =>
+    obtain ⟨command, plans⟩ := pair
+    cases committed : History.run replay session.history command (some session.history.cursor)
+        (some "pin_transfer") with
+    | error reason => simp [transplantMany, planned, edit, committed, Except.mapError, bind, Except.bind] at done
+    | ok next =>
+      simp [transplantMany, planned, edit, committed, Except.mapError, bind, Except.bind, pure, Except.pure] at done
+      subst result
+      exact Generic.run_single_edge_and_undo_restores replay PinLifecycle.svsCommand_replayConsistent
+        valid window tip _ _ _ committed
+
 end NeumeCore.PinTransfer

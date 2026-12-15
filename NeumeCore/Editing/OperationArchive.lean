@@ -15,7 +15,9 @@ variable {State Command Failure : Type}
 def revisit (archive : OperationArchive State Command)
     (exec : State → Command → Except Failure (State × Command))
     (history : History State Command) (node : NodeId) : Except (HistoryError Failure) State :=
-  History.stateAt exec { history with nodes := archive.nodes ++ history.nodes } node
+  match History.lookupNode archive.nodes node with
+  | none => History.stateAt exec history node
+  | some _ => History.stateAt exec { history with nodes := archive.nodes } node
 
 def named (archive : OperationArchive State Command) (label : String) : List NodeId :=
   archive.nodes.filterMap fun (node, entry) =>
@@ -32,7 +34,7 @@ def record (archive : OperationArchive State Command) (before after : History St
       checkpoint := committed.bind (·.checkpoint), label := label }
   ⟨(after.cursor, entry) :: nodes⟩
 
-private def parentOf (archive : OperationArchive State Command) (history : History State Command)
+def parentOf (archive : OperationArchive State Command) (history : History State Command)
     (node : NodeId) : Option NodeId :=
   ((History.lookupNode archive.nodes node).bind (·.parent)) <|>
     ((History.lookupNode history.nodes node).bind (·.parent))

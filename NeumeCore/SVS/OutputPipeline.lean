@@ -22,9 +22,9 @@ structure OutputProducer where
 3. 若 `runPitch` 失败，不抹掉已取得的 `duration` 投影，置 `channel := .pitch`、`values := .pitch []`、
    `available := false` 并追加 `kind := .model` 条目，再执行 pitch 阶段 `merge`（投影表为空）。 -/
 def outputCascade (digest : OutputBase → String) (producer : OutputProducer)
-    (durationPins pitchPins : List (ElemId × OutputPin)) : Generic.Cascade OutputPacket String where
+    (durationPins pitchPins : List (ElemId × OutputPin)) (context : RenderContext := {}) : Generic.Cascade OutputPacket String where
   first _ := producer.runDuration
-  prepare packet := merge digest packet durationPins
+  prepare packet := merge digest packet durationPins context
   second := producer.runPitch
   accept afterDur packet := { packet with channel := .pitch, projections := afterDur.projections }
   recover afterDur reason :=
@@ -35,11 +35,11 @@ def outputCascade (digest : OutputBase → String) (producer : OutputProducer)
         [{ kind := .model, channel := .pitch, patchId := none, noteId := none,
            reason := .modelFailed reason }]
       available := false }
-  finish packet := merge digest packet pitchPins
+  finish packet := merge digest packet pitchPins context
 
 def runPipeline (digest : OutputBase → String) (producer : OutputProducer)
-    (durationPins pitchPins : List (ElemId × OutputPin)) : Except String OutputPacket :=
-  Generic.runCascadeGraph (outputCascade digest producer durationPins pitchPins)
+    (durationPins pitchPins : List (ElemId × OutputPin)) (context : RenderContext := {}) : Except String OutputPacket :=
+  Generic.runCascadeGraph (outputCascade digest producer durationPins pitchPins context)
 
 end Output
 end NeumeCore

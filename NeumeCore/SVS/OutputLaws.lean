@@ -348,7 +348,7 @@ theorem applyValues_pitch_preserves_length_and_segments (packet : OutputPacket)
 
 private theorem mergeLoop_dirty_preserves (digest : OutputBase → String)
     (projs : ProjectionTable) (acc : OutputPacket) (pins : List (ElemId × OutputPin)) :
-    let res := mergeLoop digest false projs acc pins
+    let res := mergeLoop {} digest false projs acc pins
     res.values = acc.values ∧
       res.segments = acc.segments ∧
       res.projections = acc.projections ∧
@@ -401,7 +401,7 @@ theorem merge_nonempty_upstream_all_conflict (digest : OutputBase → String)
 private theorem mergeLoop_preserves_projections (digest : OutputBase → String)
     (upstreamClean : Bool) (projs : ProjectionTable)
     (acc : OutputPacket) (pins : List (ElemId × OutputPin)) :
-    (mergeLoop digest upstreamClean projs acc pins).projections = acc.projections := by
+    (mergeLoop {} digest upstreamClean projs acc pins).projections = acc.projections := by
   induction pins generalizing acc with
   | nil => rfl
   | cons head rest ih =>
@@ -502,7 +502,7 @@ theorem pipeline_pitch_failure_preserves_duration_projections
       simp [failedPitch]
     have hloop :
         ∀ (acc : OutputPacket) (ps : List (ElemId × OutputPin)),
-          (mergeLoop digest false [] acc ps).available = acc.available := by
+          (mergeLoop {} digest false [] acc ps).available = acc.available := by
       intro acc ps
       induction ps generalizing acc with
       | nil => rfl
@@ -618,18 +618,18 @@ theorem output_and_replace_bidirectional_isolation (old new : PayloadSchema)
 theorem stale_feature_rejected (digest : OutputBase → String) (channel : OutputChannel)
     (pin : OutputPin) (proj : OutputProjection) (reference : OutputBase) (tolerance : Coord)
     (anchored : pin.feature = some (reference, tolerance))
-    (stale : (digest reference == pin.baseDigest) = false) :
-    checkPinOutput digest channel pin proj = .error .baseChanged := by
+    (stale : (digest reference == pin.baseDigest) = false) (warp : Warp) :
+    checkPinOutput digest channel pin proj warp = .error .baseChanged := by
   simp [checkPinOutput, anchored, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned, stale]
 
 theorem replay_preserves_anchor {patch : SlotPatch} {note : ElemId} {pin : OutputPin}
     (saved : patch.toOutputPin = .ok (note, pin)) :
-    pin.feature = patch.feature ∧ pin.baseDigest = patch.baseDigest ∧ pin.frameWarp = .identity := by
+    pin.feature = patch.feature ∧ pin.baseDigest = patch.baseDigest := by
   cases payload : patch.payload <;>
     simp [SlotPatch.toOutputPin, payload, bind, Except.bind, pure, Except.pure] at saved
   all_goals split at saved <;> simp_all [throw]
   rw [← saved.2]
-  exact ⟨rfl, rfl, rfl⟩
+  exact ⟨rfl, rfl⟩
 
 end Output
 

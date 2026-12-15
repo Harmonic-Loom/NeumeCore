@@ -93,6 +93,17 @@ def run : IO Unit := do
       !fullArchive.descendsFrom thirdEdit thirdEdit.cursor initial.cursor do
     throw (IO.userError "archive label or ancestry mismatch")
   IO.println "✓ History archive preserves repeated labels and ancestry"
+  let .ok joined := History.undo add secondEdit | throw (IO.userError "join existing branch")
+  let .ok fork := History.run add joined 9 | throw (IO.userError "fork after joining")
+  let joinedArchive := archive.record joined fork 9 none
+  unless fork.rootSeq == secondEdit.cursor && (History.lookupNode fork.nodes joined.cursor).isNone &&
+      (History.lookupNode joinedArchive.nodes secondEdit.cursor).isNone &&
+      (joinedArchive.revisit add fork secondEdit.cursor).toOption == some 15 &&
+      (joinedArchive.revisit add fork joined.cursor).toOption == some 12 &&
+      (joinedArchive.revisit add fork fork.cursor).toOption == some 21 &&
+      (joinedArchive.revisit add fork initial.cursor).toOption.isNone do
+    throw (IO.userError "late archive must preserve the live sibling frontier without inventing ancestors")
+  IO.println "✓ History mid-session fork preserves the unarchived sibling through squash"
   -- H01: 构造参数门禁
   check "H01a newChecked rejects interval=0"
     (History.newChecked (C := ToyCmd) (E := ToyErr) ([] : ToyState) 0 5)
@@ -336,6 +347,6 @@ def run : IO Unit := do
   check "H11 100-step random branch/squash stress walk & full sweep"
     (hEnd.cursor == hTip.rootSeq && finalTrace.length == hTip.nodes.length) true
 
-  IO.println "All 44 NeumeCore History checks passed."
+  IO.println "All 47 NeumeCore History checks passed."
 
 end NeumeCore.HistoryChecks

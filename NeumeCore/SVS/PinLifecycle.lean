@@ -363,7 +363,7 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
   else
     match pin.payload with
     | .modelOutputV1 channel payload feature =>
-        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature, .identity⟩)
+        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature⟩)
     | .pitchPointsV1 pts => .ok (.pitchPoints pts)
     | .pitchCurveV1 pts => .ok (.pitchCurve pts)
     | .phonemeDurationV1 durs => .ok (.phonemeDuration durs)

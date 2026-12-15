@@ -48,3 +48,4 @@ import NeumeCore.Generic.StageGraphLaws
 import NeumeCore.Generic.ContentCacheLaws
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws
+import NeumeCore.Editing.OperationArchiveLaws

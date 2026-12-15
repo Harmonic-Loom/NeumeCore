@@ -1,5 +1,19 @@
 # 从旧分支移植点列或音素时长修改
 
+## 第四轮审阅入口
+
+`record_revisit`：在节点号新鲜且递增、已有父快照与提交前一致、提交检查点或已解析命令重放正确的前提下，新节点重访得到提交后的 `present`，旧归档里可物化的节点保持原值。中途接入后，未归档但仍在历史窗口内的兄弟分支由 `squash` 的边界快照保障；未归档且已离开窗口的祖先不在承诺范围内。
+
+`RenderContext.frameWarp` 是单次渲染的对齐证据，不随工程保存。恢复后由宿主传给 `runPipeline` 或 `merge`；未传时按恒等映射检查。自动再生成不刷新锚，只有用户显式 `outputRepatch` 才重新签名并保留容差。连续主动重挂允许相对最初投影累计漂移，不能用作自动接受策略。
+
+`OperationArchiveLaws` 约束已归档节点的物化、重访独立性、记录父节点和同值来源。仅经 `edit`、`transplant`、`transplantMany` 推进的操作保证归档接线；直接 `History.run`、替换历史或接入已压缩工程不能补回缺失记录。归档与原历史必须属于同一工程和节点编号空间。
+
+- 归档：`NeumeCore/Editing/OperationArchive.lean` 的 `parentOf` 和 `origin` 按实际父链追溯。检查压缩、分叉和连续同值；宿主缺失的 Seed 证据不能推测。见 PT38–42、PT49–55。
+- 影响与引用：`NeumeCore/SVS/PinTransfer.lean` 的 `fragmentInputs`、`operationImpact` 按生成节点计算。`citeFragment_independent` 证明追加片段引用不改变历史、移植来源或这两项查询。见 PT56–60、PT65–66。
+- 对比：PT61–64 区分父子状态差异与宿主观测差异。现有观测适配仅支持同类且 tick 对齐的点列，不能从差异推出因果。
+- 移植：`prepareMany` 只规划，`transplantMany` 只提交一次。`NeumeCore/SVS/PinTransferLaws.lean` 的 `transplantMany_undo` 在有效历史、游标位于末端、窗口至少为 2 的条件下证明成功只增加一条边，撤销恢复原工作区。失败路径见 PT69–70；撤销不删除已归档的创作记录。
+- 复核命令：`lake build`、`lake exe neume_core`。关注宿主提供的输入摘要、Seed 与对齐证据是否可信；这里不定义磁盘格式，也不保证外部模型仍可运行。
+
 PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源标签快照和当前目标调用 `Probe`。两侧必须提供相同的音素序列，仅长度相同不够。以各自词典校验已有摘要，按目标组重建引用并签名；时长保留 tick，按音素下标合并，容差内保留目标值。与点列共用一条历史边、来源记录和撤销路径。
 
 这是 ADR-001 的点列移植实验。入口为 `NeumeCore/SVS/PinTransfer.lean`，可执行样例为 `NeumeCore/Checks/PinTransferChecks.lean`。
@@ -17,6 +31,10 @@ PT34–37：`prepare` 和 `transplant` 对 `phonemeDurationV2` 分别在来源�
 `pitch` 表示绝对音高，`pitch_offset` 表示有符号偏移。两者可在同一音符上共存，移植、替换和合并只处理源通道。偏移量不与绝对值相加，参考曲线和单位由宿主约定。这里的 `merge` 仍是同坐标容差比较，不是叠加两次修正。
 
 ## 重新生成与特征接受
+
+`compareStates` 在两份历史快照上运行同一个只读投影，`compareOperation` 取操作的真实父节点。`compareObservations` 接收宿主提供的片段观测，只对相同通道、相同严格递增 tick 序列计算后值减前值。缺少观测和不可比较分别报错；差异不代表因果。
+
+`citeFragment` 只要求被标注片段可重访，来源可省略或失联。`citationsAt` 返回原文和来源可用性；不建立计算边，也不自动复制数据。`transplantMany` 是另外的显式操作：对同一快照逐笔规划，拒绝空选择或重复目标槽位，统一提交一次 `repatchPatches`。每项独立指定来源标签、目标、替换或合并策略。整组一次撤销，任一项失败都不提交。
 
 `Fragment` 以轨道、音符集合和可选通道选择输出。`fragmentInputs` 合并其上游闭包，按图节点去重并保留来源状态；`operationImpact` 只从确认仍生效的操作出发，返回包含起点的下游潜在影响，不保证数值发生变化。空结果不证明未知输入无影响，须结合来源状态判断。标注、浏览和移植谱系都不增加计算边。
 

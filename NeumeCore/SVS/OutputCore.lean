@@ -108,8 +108,10 @@ structure OutputPin where
   baseDigest : String
   payload : OutputPayload
   feature : Option (OutputBase × Coord) := none
-  frameWarp : Warp := .identity
   deriving Repr, DecidableEq
+
+structure RenderContext where
+  frameWarp : ElemId → OutputPin → Warp := fun _ _ => .identity
 
 abbrev ProjectionTable := List (ElemId × Except OutputConflictReason OutputProjection)
 
@@ -403,15 +405,15 @@ def checkOutput (channel : OutputChannel) (payload : OutputPayload) (proj : Outp
   | _ => .error .baseChanged
 
 def checkPinOutput (digest : OutputBase → String) (channel : OutputChannel)
-    (pin : OutputPin) (proj : OutputProjection) : Except OutputConflictReason Unit :=
+    (pin : OutputPin) (proj : OutputProjection) (warp : Warp := .identity) : Except OutputConflictReason Unit :=
   let accepts := match pin.feature with
     | none => Generic.PinBinding.exactSupport
     | some (reference, tolerance) => fun expected _ =>
         pin.channel == channel && channel == .pitch && digest reference == expected &&
-          acceptsFrames reference proj.base tolerance pin.frameWarp
+          acceptsFrames reference proj.base tolerance warp
   checkOutput channel pin.payload proj pin.baseDigest (digest proj.base) accepts
 
-def mergeLoop (digest : OutputBase → String) (upstreamClean : Bool)
+def mergeLoop (context : RenderContext) (digest : OutputBase → String) (upstreamClean : Bool)
     (projs : ProjectionTable) (acc : OutputPacket) :
     List (ElemId × OutputPin) → OutputPacket
   | [] => acc
@@ -432,22 +434,22 @@ def mergeLoop (digest : OutputBase → String) (upstreamClean : Bool)
               { acc with
                 entries := acc.entries ++ [conflictEntry acc.channel pin.patchId noteId reason] }
           | some (.ok proj) =>
-              match checkPinOutput digest acc.channel pin proj with
+              match checkPinOutput digest acc.channel pin proj (context.frameWarp noteId pin) with
               | .ok () => applyValues acc proj pin.payload
               | .error reason =>
                   { acc with entries := acc.entries ++ [conflictEntry acc.channel pin.patchId noteId reason] }
-      mergeLoop digest upstreamClean projs next rest
+      mergeLoop context digest upstreamClean projs next rest
 
 /-- 严格对照 `Neume.Output.merge/2`：
 1. 若 `packet.available = false`，不伪造投影（记录空表 `[]`）；
 2. 所有同阶段 pin 共享进入 `merge` 时的原始 producer 投影快照；
 3. 上游检查看进入本阶段前的 `packet.entries.isEmpty`，同阶段单音符冲突不误伤同阶段其他音符。 -/
 def merge (digest : OutputBase → String) (packet : OutputPacket)
-    (pins : List (ElemId × OutputPin)) : OutputPacket :=
+    (pins : List (ElemId × OutputPin)) (context : RenderContext := {}) : OutputPacket :=
   let projs := if packet.available then projectAll packet else []
   let seeded :=
     { packet with projections := putAssoc packet.projections packet.channel projs }
-  mergeLoop digest packet.entries.isEmpty projs seeded pins
+  mergeLoop context digest packet.entries.isEmpty projs seeded pins
 
 end Output
 
