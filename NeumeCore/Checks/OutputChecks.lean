@@ -1,10 +1,11 @@
 import NeumeCore.Checks.Support
 import NeumeCore.SVS.OutputLaws
+import NeumeCore.SVS.PinTransfer
 
 /-!
 # NeumeCore.OutputChecks
 
-D5 可执行检查（20 项）：在上游实现的输出 pin 测试之上加强，
+D5 可执行检查（28 项）：在上游实现的输出 pin 测试之上加强，
 覆盖局部底料投影、预算/点列校验、精确有理数插值、`applyValues`、`merge` 快照隔离与上游否决、
 `OutputPipeline` 级联与下游失败保上游、`OutputEditor` 阻断/过期/降级与双向隔离墙。
 -/
@@ -294,6 +295,62 @@ def run : IO Unit := do
       outRefs.map (·.noteId), nonOutRefs.map (·.noteId))
     (true, false, ["n2"], ["n1", "n3"])
 
-  IO.println "All 20 NeumeCore Output checks passed."
+  let anchored := { pitchPinN1 with feature := some (pitchProjN1.base, 1/2) }
+  let regenerated := { pitchPacket with values := PacketValues.pitch (List.replicate 16 (121/2 : Coord)) }
+  let render := fun packet pin => merge testDigest packet [("n1", pin)]
+  let accepted := render regenerated anchored
+  check "D05u inclusive tolerance accepts regenerated frames and applies user values"
+    (accepted.entries.isEmpty && accepted.values != regenerated.values) true
+  check "D05v strict default and narrower tolerance reject drift"
+    ((render regenerated pitchPinN1).entries.isEmpty,
+      (render regenerated { anchored with feature := some (pitchProjN1.base, 1/3) }).entries.isEmpty)
+    (false, false)
+  check "D05w frame shift and unsigned reference cannot pass tolerance"
+    ((render { pitchPacket with frameOffset := 22 } anchored).entries.isEmpty,
+      (render regenerated { anchored with baseDigest := "stale" }).entries.isEmpty) (false, false)
+  check "D05x invalid tolerance and changed frame rate fail closed"
+    (acceptsFrames pitchProjN1.base pitchProjN1.base (-1),
+      acceptsFrames pitchProjN1.base { pitchProjN1.base with frameRate := 200 } 100) (false, false)
+  let extractedPitch := extractFromPackets [merge testDigest pitchPacket []]
+  let write := fun tolerance => outputPut testDigest extractedPitch [] "anchored" "n1" .pitch
+    pitchPinN1.payload (testDigest pitchProjN1.base) (some tolerance)
+  let .ok [saved] := write (1/2) | throw (IO.userError "feature write failed")
+  let .ok replayed := saved.toOutputPin | throw (IO.userError "feature replay failed")
+  check "D05y replay uses original producer frames, not edited values"
+    (saved.feature == some (pitchProjN1.base, 1/2) && merge testDigest regenerated [replayed] == accepted) true
+  let farther := { pitchPacket with values := PacketValues.pitch (List.replicate 16 (61 : Coord)) }
+  check "D05z replay cannot ratchet tolerance and negative tolerance fails"
+    (!(merge testDigest farther [replayed]).entries.isEmpty &&
+      (match write (-1) with | .error .invalidFeature => true | _ => false)) true
+  let refreshed := extractFromPackets [merge testDigest regenerated []]
+  check "D05aa explicit repatch refreshes only the anchor and preserves tolerance"
+    (match outputRepatch testDigest refreshed [saved] saved.id "fresh" with
+     | .ok ([fresh], .repatched) =>
+       match fresh.toOutputPin with
+       | .ok updated => fresh.feature.map Prod.snd == some (1/2) && (merge testDigest farther [updated]).entries.isEmpty
+       | _ => false
+     | _ => false) true
+  let base : SvsWorkspace := Workspace.empty "project" () {}
+  let .ok added := Workspace.addTrack base { id := "lead", kind := .vocal, metadata := (), extras := {} }
+    | throw (IO.userError "track")
+  let note : PinNote := ⟨"n1", 0, 480, 60, none, none, false⟩
+  let batch : TrackBatch PinNote PinLifecycle.PinPayload := ("lead", [.insert "n1" none],
+    { elements := [("n1", .upsert (.content note))], spanSnapshot := [("n1", .upsert (0, 480))] })
+  let .ok score := Workspace.applyBatches added added.editVersion [batch] | throw (IO.userError "score")
+  let .ok track := Workspace.fetchTrack score "lead" | throw (IO.userError "track lookup")
+  let .ok patch := PinLifecycle.outputPatch track saved | throw (IO.userError "mount")
+  let .ok written := History.run PinTransfer.replay (History.new score 10 4) (.attachPatches [patch])
+    | throw (IO.userError "attach")
+  let .ok restored := History.restore PinTransfer.replay (History.toSnapshot written) | throw (IO.userError "restore")
+  let .ok undone := History.undo PinTransfer.replay restored | throw (IO.userError "undo")
+  let .ok redone := History.redo PinTransfer.replay undone | throw (IO.userError "redo")
+  let .ok live := Workspace.fetchTrack redone.present "lead" | throw (IO.userError "restored track")
+  let .ok pins := PinLifecycle.resolvePins "lead" live.patches | throw (IO.userError "resolve")
+  let .ok lowered := PinLifecycle.lower pins (SvsTrack.notes live) | throw (IO.userError "lower")
+  let some (.modelOutput recovered) := lowered.pitch.lookup "n1" | throw (IO.userError "missing output")
+  check "D05ab history restore and redo preserve signed feature and replay behavior"
+    (written.seq == 1 && undone.present == score && restored.present == written.present &&
+      recovered == replayed.2 && render regenerated recovered == accepted && !(render farther recovered).entries.isEmpty) true
+  IO.println "All 28 NeumeCore Output checks passed."
 
 end NeumeCore.OutputChecks

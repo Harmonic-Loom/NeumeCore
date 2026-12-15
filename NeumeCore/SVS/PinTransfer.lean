@@ -165,7 +165,8 @@ def extract (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch) 
       !patch.alignedIn track.space || !patch.semanticsImplemented track.extras then
     throw (.unsupported patch.pid)
   let some note := findNote track.notes patch.noteId | throw (.pin (.unknownNote patch.noteId))
-  if patch.baseDigest != digest (.scoreRegionV1 (deriveScoreRegionV1 track.id note)) then
+  let support ← (inspectSupport digest track.id track.notes none none patch).mapError Error.pin
+  if support.decision != .accepted then
     throw (.staleBase patch.pid)
   validate note segment.points
   return segment

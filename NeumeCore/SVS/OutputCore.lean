@@ -1,3 +1,4 @@
+import NeumeCore.Generic.PinBinding
 import NeumeCore.SVS.Pin
 
 /-!
@@ -105,6 +106,7 @@ structure OutputPin where
   channel : OutputChannel
   baseDigest : String
   payload : OutputPayload
+  feature : Option (OutputBase × Coord) := none
   deriving Repr, DecidableEq
 
 abbrev ProjectionTable := List (ElemId × Except OutputConflictReason OutputProjection)
@@ -355,6 +357,39 @@ def conflictEntry (channel : OutputChannel) (patchId : Option String) (noteId : 
     noteId := some noteId
     reason := reason }
 
+def acceptsFrames (reference observed : OutputBase) (tolerance : Coord) : Bool :=
+  match reference.values, observed.values with
+  | .pitch before, .pitch after =>
+    reference.channel == .pitch && decide (0 ≤ tolerance) &&
+      { reference with values := observed.values } == observed &&
+      !before.isEmpty && before.length == after.length &&
+      (before.zip after).all fun (left, right) =>
+        decide (left ≤ right + tolerance ∧ right ≤ left + tolerance)
+  | _, _ => false
+
+def inspectOutput (channel : OutputChannel) (payload : OutputPayload) (proj : OutputProjection)
+    (expected observed : String) (accepts : String → String → Bool := Generic.PinBinding.exactSupport) :
+    Generic.PinBinding.Evidence OutputChannel String OutputConflictReason :=
+  Generic.PinBinding.inspectAligned channel channel expected observed accepts
+    (fun _ => validate channel payload proj)
+
+def checkOutput (channel : OutputChannel) (payload : OutputPayload) (proj : OutputProjection)
+    (expected observed : String) (accepts : String → String → Bool := Generic.PinBinding.exactSupport) :
+    Except OutputConflictReason Unit :=
+  match inspectOutput channel payload proj expected observed accepts with
+  | .matched .. => .ok ()
+  | .rejected _ reason => .error reason
+  | _ => .error .baseChanged
+
+def checkPinOutput (digest : OutputBase → String) (channel : OutputChannel)
+    (pin : OutputPin) (proj : OutputProjection) : Except OutputConflictReason Unit :=
+  let accepts := match pin.feature with
+    | none => Generic.PinBinding.exactSupport
+    | some (reference, tolerance) => fun expected _ =>
+        pin.channel == channel && channel == .pitch && digest reference == expected &&
+          acceptsFrames reference proj.base tolerance
+  checkOutput channel pin.payload proj pin.baseDigest (digest proj.base) accepts
+
 def mergeLoop (digest : OutputBase → String) (upstreamClean : Bool)
     (projs : ProjectionTable) (acc : OutputPacket) :
     List (ElemId × OutputPin) → OutputPacket
@@ -376,17 +411,10 @@ def mergeLoop (digest : OutputBase → String) (upstreamClean : Bool)
               { acc with
                 entries := acc.entries ++ [conflictEntry acc.channel pin.patchId noteId reason] }
           | some (.ok proj) =>
-              if digest proj.base != pin.baseDigest then
-                { acc with
-                  entries :=
-                    acc.entries ++ [conflictEntry acc.channel pin.patchId noteId .baseChanged] }
-              else
-                match validate acc.channel pin.payload proj with
-                | .ok () => applyValues acc proj pin.payload
-                | .error reason =>
-                    { acc with
-                      entries :=
-                        acc.entries ++ [conflictEntry acc.channel pin.patchId noteId reason] }
+              match checkPinOutput digest acc.channel pin proj with
+              | .ok () => applyValues acc proj pin.payload
+              | .error reason =>
+                  { acc with entries := acc.entries ++ [conflictEntry acc.channel pin.patchId noteId reason] }
       mergeLoop digest upstreamClean projs next rest
 
 /-- 严格对照 `Neume.Output.merge/2`：

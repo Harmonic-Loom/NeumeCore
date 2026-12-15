@@ -4,7 +4,7 @@ import NeumeCore.SVS.PinLifecycleLaws
 /-!
 # NeumeCore.PinLifecycleChecks
 
-D4 Pin 生命周期编排的可执行检查（28 项）：
+D4 Pin 生命周期编排的可执行检查（29 项）：
 - `describePayload` 通道隔离；
 - `phonology_digest` 缺失门禁、`modelOutputV1` 提取拒绝、`mountBase` schema 校验；
 - `expressible` 全 schema 界内/handle/ref 校验；
@@ -241,6 +241,12 @@ def run : IO Unit := do
        { stage := .probe, trackId := "vocal", patchId := some "dur1",
          noteId := some "n1b", channel := some .duration, reason := .baseChanged }])
 
+  check "PL29 probe exposes previous and current duration support"
+    (match inspectSupport testDigest "vocal" brokenGroupNotes none (some "ph/1") driftedDurPatch with
+     | .ok (.changed position expected observed) =>
+       position == "n1b" && expected == oldCoDigest && observed != expected
+     | _ => false) true
+
   -- PL20–PL22: planRepatch / runRepatch / replacePin 与 History 集成
   let badPitchPatch : SvsPatch :=
     mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, 60)])
@@ -319,6 +325,6 @@ def run : IO Unit := do
        other == Workspace.fetchTrack both.present "other" &&
          vocal.toOption.map (fun track => track.patches.map EditPatch.pid) == some ["fresh"]) true
 
-  IO.println "All 28 NeumeCore PinLifecycle checks passed."
+  IO.println "All 29 NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

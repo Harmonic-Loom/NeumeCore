@@ -1,4 +1,5 @@
 import NeumeCore.SVS.Workspace
+import NeumeCore.Generic.PinBinding
 import NeumeCore.Generic.CheckPipeline
 import NeumeCore.Generic.Repatch
 
@@ -86,10 +87,10 @@ def describePayload (channel : PinChannel) (payload : PinPayload) :
   | .pitch, .scorePitchV2 _ => .ok (describe .scorePitchV2)
   | .pitchOffset, .pitchOffsetV2 _ => .ok (describe .pitchOffsetV2)
   | .pitch, .pitchCurveV2 _ => .ok (describe .pitchCurveV2)
-  | .pitch, .modelOutputV1 .pitch (.pitch _) => .ok (describe .modelOutputV1)
+  | .pitch, .modelOutputV1 .pitch (.pitch _) _ => .ok (describe .modelOutputV1)
   | .duration, .phonemeDurationV1 _ => .ok (describe .phonemeDurationV1)
   | .duration, .phonemeDurationV2 _ => .ok (describe .phonemeDurationV2)
-  | .duration, .modelOutputV1 .duration (.duration _) => .ok (describe .modelOutputV1)
+  | .duration, .modelOutputV1 .duration (.duration _) none => .ok (describe .modelOutputV1)
   | _, _ => .error (.channelPayloadMismatch channel payload.schema)
 
 def pinNoteLe (a b : PinNote) : Bool :=
@@ -238,7 +239,7 @@ def expressible {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes 
       match notePhonemes noteId with
       | none => .error (.unknownNote noteId)
       | some seq => checkDurationV1Indices seq entries
-  | .modelOutputV1 _ _ => .error .outputExtractionRequired
+  | .modelOutputV1 .. => .error .outputExtractionRequired
 
 /-- 组归属漂移后的机械重写（仅 `phoneme_duration_v2` 支持，对照 `DurationPin.redirect/4`）。 -/
 def redirectPayload (notes : List PinNote) (noteId : ElemId) (payload : PinPayload) :
@@ -258,15 +259,8 @@ def redirectPayload (notes : List PinNote) (noteId : ElemId) (payload : PinPaylo
 /-- 可表达性优先；失败且可 `redirect` 时机械重定后复核，复核仍失败则返回原始错误。 -/
 def expressibleOrRedirect {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes Ph)
     (noteId : ElemId) (payload : PinPayload) : Except LifecycleError (PinPayload × Bool) :=
-  match expressible notes notePhonemes noteId payload with
-  | .ok () => .ok (payload, false)
-  | .error reason =>
-      match redirectPayload notes noteId payload with
-      | none => .error reason
-      | some rewritten =>
-          match expressible notes notePhonemes noteId rewritten with
-          | .ok () => .ok (rewritten, true)
-          | .error _ => .error reason
+  Generic.PinBinding.checkOrRedirect (expressible notes notePhonemes noteId)
+    (redirectPayload notes noteId) payload
 
 -- ============================================================
 -- 5. Lowering（`Neume.Pin.Lower`）与 `loweredPins` 回退规则
@@ -286,19 +280,24 @@ inductive LoweredPayload where
   | pitchOffsets (points : List (Int × Coord))
   | pitchCurve (points : List CurvePointV1)
   | phonemeDuration (durations : List (Int × Int))
-  | modelOutput
-      (patchId baseDigest : String)
-      (channel : Output.OutputChannel)
-      (payload : Output.OutputPayload)
+  | modelOutput (pin : Output.OutputPin)
   deriving Repr, DecidableEq
 
 namespace LoweredPayload
 
 def isModelOutput : LoweredPayload → Bool
-  | .modelOutput _ _ _ _ => true
+  | .modelOutput _ => true
   | _ => false
 
 end LoweredPayload
+
+def outputPatch (track : SvsTrack) (slot : Output.SlotPatch) : Except Output.OutputEditorError SvsPatch := do
+  let (noteId, pin) ← slot.toOutputPin
+  let channel : PinChannel := match pin.channel with
+    | .pitch => .pitch
+    | .duration => .duration
+  return EditPatch.mkSvs slot.id track.id noteId channel pin.baseDigest
+    (.modelOutputV1 pin.channel pin.payload pin.feature) track.space.version
 
 structure LoweredPins where
   pitch : List (ElemId × LoweredPayload) := []
@@ -326,8 +325,8 @@ def lowerOne (notes : List PinNote) (memberships : List Membership) (pin : Resol
     .error (.unsupportedPinSchema pin.descriptor.payloadSchema)
   else
     match pin.payload with
-    | .modelOutputV1 ch outPayload =>
-        .ok (.modelOutput pin.patchId pin.baseDigest ch outPayload)
+    | .modelOutputV1 channel payload feature =>
+        .ok (.modelOutput ⟨some pin.patchId, channel, pin.baseDigest, payload, feature⟩)
     | .pitchPointsV1 pts => .ok (.pitchPoints pts)
     | .pitchCurveV1 pts => .ok (.pitchCurve pts)
     | .phonemeDurationV1 durs => .ok (.phonemeDuration durs)
@@ -435,68 +434,38 @@ structure CheckIssue where
   deriving Repr, DecidableEq
 
 /-- 单个 patch 身份裁决：跳过 `modelOutputV1`，按 `channel` 语义推导底料并零容忍比对摘要。 -/
+def inspectSupport (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
+    (voicebankDigest phonologyDigest : Option String) (patch : SvsPatch) :
+    Except LifecycleError (Generic.PinBinding.Evidence ElemId String LifecycleError) := do
+  let some channel := patch.pinChannel?
+    | throw (.channelPayloadMismatch .pitch patch.payload.schema)
+  let descriptor ← describePayload channel patch.payload
+  let fresh ← deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId descriptor
+  let adapter : Generic.PinBinding.Adapter TrackId PinPayload ElemId String PinBase Unit LifecycleError :=
+    { align := fun _ _ position => [position]
+      project := fun current _ _ _ => digest current
+      accepts := fun expected actual => Generic.PinBinding.exactSupport actual expected
+      applicable := fun _ _ _ _ => .ok ()
+      artifactKey := fun _ _ _ => () }
+  return Generic.PinBinding.inspectBinding adapter
+    ⟨patch.trackId, patch.payload, patch.noteId, patch.baseDigest⟩ fresh
+
 def adjudicateOne (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)
     (voicebankDigest phonologyDigest : Option String) (patch : SvsPatch)
     (extras : SvsExtras := {}) : Option CheckIssue :=
-  if patch.payload.isModelOutput then
-    none
-  else if !patch.semanticsImplemented extras then
-    some
-      { stage := .probe
-        trackId := trackId
-        patchId := some patch.pid
-        noteId := some patch.noteId
-        channel := patch.pinChannel?
-        reason := .missingPinSemantics }
-  else
-    match patch.pinChannel? with
-    | none =>
-        some
-          { stage := .probe
-            trackId := trackId
-            patchId := some patch.pid
-            noteId := some patch.noteId
-            channel := none
-            reason := .channelPayloadMismatch .pitch patch.payload.schema }
-    | some ch =>
-        match describePayload ch patch.payload with
-        | .error err =>
-            some
-              { stage := .probe
-                trackId := trackId
-                patchId := some patch.pid
-                noteId := some patch.noteId
-                channel := some ch
-                reason := err }
-        | .ok desc =>
-            match deriveBase trackId notes voicebankDigest phonologyDigest patch.noteId desc with
-            | .error (.unknownNote _) =>
-                some
-                  { stage := .probe
-                    trackId := trackId
-                    patchId := some patch.pid
-                    noteId := some patch.noteId
-                    channel := some ch
-                    reason := .identityUnavailable }
-            | .error err =>
-                some
-                  { stage := .probe
-                    trackId := trackId
-                    patchId := some patch.pid
-                    noteId := some patch.noteId
-                    channel := some ch
-                    reason := err }
-            | .ok fresh =>
-                if digest fresh == patch.baseDigest then
-                  none
-                else
-                  some
-                    { stage := .probe
-                      trackId := trackId
-                      patchId := some patch.pid
-                      noteId := some patch.noteId
-                      channel := some ch
-                      reason := .baseChanged }
+  let issue := fun (reason : LifecycleError) => some ({
+    stage := .probe
+    trackId := trackId
+    patchId := some patch.pid
+    noteId := some patch.noteId
+    channel := patch.pinChannel?
+    reason := reason } : CheckIssue)
+  if patch.payload.isModelOutput then none
+  else if !patch.semanticsImplemented extras then issue .missingPinSemantics
+  else match inspectSupport digest trackId notes voicebankDigest phonologyDigest patch with
+    | .error (.unknownNote _) => issue .identityUnavailable
+    | .error reason => issue reason
+    | .ok evidence => if evidence.decision == .accepted then none else issue .baseChanged
 
 /-- 严格对照 `Neume.Identity.adjudicate/4`：过滤掉 `model_output_v1` 并聚合全部冲突条目。 -/
 def adjudicate (digest : PinBase → String) (trackId : TrackId) (notes : List PinNote)

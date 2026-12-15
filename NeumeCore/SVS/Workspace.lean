@@ -76,6 +76,7 @@ inductive PinPayload where
   | pitchCurveV2 (points : List CurvePointV2)
   | phonemeDurationV2 (values : List SegmentDuration)
   | modelOutputV1 (channel : Output.OutputChannel) (payload : Output.OutputPayload)
+      (feature : Option (Output.OutputBase × Coord) := none)
   deriving Repr, DecidableEq
 
 namespace PinPayload
@@ -88,10 +89,10 @@ def schema : PinPayload → PayloadSchema
   | .pitchOffsetV2 _ => .pitchOffsetV2
   | .pitchCurveV2 _ => .pitchCurveV2
   | .phonemeDurationV2 _ => .phonemeDurationV2
-  | .modelOutputV1 _ _ => .modelOutputV1
+  | .modelOutputV1 .. => .modelOutputV1
 
 def isModelOutput : PinPayload → Bool
-  | .modelOutputV1 _ _ => true
+  | .modelOutputV1 .. => true
   | _ => false
 
 end PinPayload

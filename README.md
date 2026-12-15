@@ -63,7 +63,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **549 项检查**（含 5 项 Pin 提交边界回归及 33 项 Pin 移植实验）：
+可执行程序运行 **575 项检查**（含 5 项 Pin 提交边界回归及 33 项 Pin 移植实验）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -74,9 +74,10 @@ lake exe neume_core
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
-- **28 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
+- **29 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
 - **33 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
-- **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
+- **17 项** New Pin 核心检查，普通 Pin 的 probe 与点列移植共用 `inspectSupport`（`PinBindingChecks.lean`）：缓存过期不等于意图失效；对齐歧义保留候选；`inspectScope` 按输入顺序保留全部证据，区分单笔阻断与联合冲突。`explain` 保留新旧产物键及绑定证据，`review` 只投影裁决与过期标志。
+- **28 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）； `OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。 `outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。 工程快照与命令重放保留原始锚和容差。
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
 - **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、
@@ -88,7 +89,7 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **87 个 `.lean` 文件**，包含 **489 条公开定理**（含私有辅助引理共 **676 条**）。
+当前共 **90 个 `.lean` 文件**，包含 **493 条公开定理**（含私有辅助引理共 **680 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。

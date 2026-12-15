@@ -10,6 +10,7 @@ import NeumeCore.Checks.PhonologyRefChecks
 import NeumeCore.Checks.PinChecks
 import NeumeCore.Checks.PinLifecycleChecks
 import NeumeCore.Checks.PinTransferChecks
+import NeumeCore.Checks.PinBindingChecks
 import NeumeCore.Checks.OutputChecks
 import NeumeCore.Checks.WindowingChecks
 import NeumeCore.Checks.RuntimeSpecChecks
@@ -126,9 +127,10 @@ def main : IO Unit := do
   NeumeCore.PinChecks.run
   NeumeCore.PinLifecycleChecks.run
   NeumeCore.PinTransferChecks.run
+  NeumeCore.PinBindingChecks.run
   NeumeCore.OutputChecks.run
   NeumeCore.WindowingChecks.run
   NeumeCore.RuntimeSpecChecks.run
   NeumeCore.GesturesChecks.run
   NeumeCore.GenericChecks.run
-  IO.println "All 549 NeumeCore checks passed."
+  IO.println "All 575 NeumeCore checks passed."

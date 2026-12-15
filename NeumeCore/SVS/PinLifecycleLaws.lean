@@ -31,11 +31,11 @@ theorem describePayload_matches_describe (ch : PinChannel) (payload : PinPayload
     (desc : Descriptor) (h : describePayload ch payload = .ok desc) :
     desc = describe payload.schema := by
   cases ch <;> cases payload
-  case pitch.modelOutputV1 outCh outPayload =>
+  case pitch.modelOutputV1 outCh outPayload feature =>
     cases outCh <;> cases outPayload <;>
       (simp [describePayload, PinPayload.schema] at h; try (subst h; rfl))
-  case duration.modelOutputV1 outCh outPayload =>
-    cases outCh <;> cases outPayload <;>
+  case duration.modelOutputV1 outCh outPayload feature =>
+    cases outCh <;> cases outPayload <;> cases feature <;>
       (simp [describePayload, PinPayload.schema] at h; try (subst h; rfl))
   all_goals
     simp [describePayload, PinPayload.schema] at h
@@ -226,7 +226,7 @@ theorem expressibleOrRedirect_preserves_expressible {Ph : Type}
     (notes : List PinNote) (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload)
     (hok : expressible notes np noteId payload = .ok ()) :
     expressibleOrRedirect notes np noteId payload = .ok (payload, false) := by
-  simp [expressibleOrRedirect, hok]
+  simp [expressibleOrRedirect, Generic.PinBinding.checkOrRedirect, hok]
 
 theorem expressibleOrRedirect_non_durationV2_never_redirects {Ph : Type}
     (notes : List PinNote) (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload)
@@ -234,7 +234,7 @@ theorem expressibleOrRedirect_non_durationV2_never_redirects {Ph : Type}
     (eff : PinPayload) (redirected : Bool)
     (hok : expressibleOrRedirect notes np noteId payload = .ok (eff, redirected)) :
     eff = payload ∧ redirected = false := by
-  unfold expressibleOrRedirect at hok
+  unfold expressibleOrRedirect Generic.PinBinding.checkOrRedirect at hok
   cases hexp : expressible notes np noteId payload with
   | ok _ =>
       rw [hexp] at hok
@@ -256,7 +256,7 @@ theorem expressibleOrRedirect_preserves_original_error_when_recheck_fails {Ph : 
     (hrecheck : ∀ rewritten, redirectPayload notes noteId payload = some rewritten →
       expressible notes np noteId rewritten = .error reason2) :
     expressibleOrRedirect notes np noteId payload = .error reason := by
-  unfold expressibleOrRedirect
+  unfold expressibleOrRedirect Generic.PinBinding.checkOrRedirect
   rw [hfail]
   cases hred : redirectPayload notes noteId payload with
   | none => rfl
@@ -318,7 +318,7 @@ theorem expressibleOrRedirect_durationV2_redirects_drifted_unit {Ph : Type}
     rcases hw with ⟨v, hv, rfl⟩
     have hv' := hvalid v hv
     exact ⟨hv'.1, rfl, rfl, hv'.2⟩
-  simp [expressibleOrRedirect, hdrift, hred, hrecheck]
+  simp [expressibleOrRedirect, Generic.PinBinding.checkOrRedirect, hdrift, hred, hrecheck]
 
 -- ============================================================
 -- 5. Lowering 与回退矩阵

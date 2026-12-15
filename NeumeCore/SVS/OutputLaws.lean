@@ -413,16 +413,10 @@ private theorem mergeLoop_preserves_projections (digest : OutputBase → String)
         · exact ih _
         · exact ih _
         · split
+          · rw [ih]
+            unfold applyValues
+            split <;> rfl
           · exact ih _
-          · split
-            · have happ :
-                ∀ p pr pl, (applyValues p pr pl).projections = p.projections := by
-                intro p pr pl
-                unfold applyValues
-                split <;> rfl
-              rw [ih]
-              exact happ acc _ pin.payload
-            · exact ih _
 
 /-- 当 `packet.available = false` 时，`merge` 在本通道记录空投影表 `[]`，绝不伪造底料。 -/
 theorem merge_unavailable_records_empty_projections (digest : OutputBase → String)
@@ -561,7 +555,8 @@ theorem outputPut_rejects_stale_digest (digest : OutputBase → String)
     (hstale : expectedDigest ≠ digest proj.base) :
     outputPut digest extracted patches newPatchId noteId channel payload expectedDigest =
       .error .outputContextChanged := by
-  simp [outputPut, hregion, hstale]
+  simp [outputPut, hregion, putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
+    Generic.PinBinding.exactSupport, hstale]
 
 /-- 同槽存在任意 legacy 或 v2 在册 pin 时，`putProjection` 必返回 `legacyPinRequiresExplicitRemoval`
 （绝不静默升级或覆盖输入型 pin）。 -/
@@ -580,7 +575,8 @@ theorem putProjection_rejects_non_output_existing (digest : OutputBase → Strin
     rw [List.all_eq_false]
     refine ⟨legacy, List.mem_filter.mpr ⟨hmem, hslot⟩, ?_⟩
     simp [isOutputSchema, hnonOut]
-  simp [putProjection, hvalid, hall]
+  simp [putProjection, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned,
+    Generic.PinBinding.exactSupport, hvalid, hall]
 
 /-- `outputRepatch` 在目标区域可用但 `putProjection` 失败时降级报告 `.degraded`，
 且原在册 patch 列表一字不改。 -/
@@ -592,7 +588,7 @@ theorem outputRepatch_degraded_preserves_patches (digest : OutputBase → String
     (hschema : patch.schema = .modelOutputV1)
     (hpayload : patch.payload = some payload)
     (hregion : fetchRegion extracted patch.noteId patch.channel = .ok proj)
-    (hputErr : putProjection digest patches newPatchId patch.noteId patch.channel payload proj =
+    (hputErr : putProjection digest patches newPatchId patch.noteId patch.channel payload proj none (patch.feature.map Prod.snd) =
       .error reason) :
     outputRepatch digest extracted patches patchId newPatchId =
       .ok (patches, .degraded reason) := by

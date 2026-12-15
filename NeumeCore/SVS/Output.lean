@@ -1,3 +1,4 @@
+import NeumeCore.Generic.PinBinding
 import NeumeCore.SVS.OutputPipeline
 
 /-! 输出编辑与 schema 隔离；保留原模块作为输出 API 的统一入口。 -/
@@ -47,6 +48,7 @@ inductive OutputEditorError where
   | legacyPinRequiresExplicitRemoval
   | outputPinNotFound (patchId : String)
   | invalidPayload (reason : OutputConflictReason)
+  | invalidFeature
   deriving Repr, DecidableEq
 
 /-- 轨道在册 patch 的输出编辑器视图（覆盖 legacy/v2/modelOutputV1 三代）。 -/
@@ -57,7 +59,14 @@ structure SlotPatch where
   schema : PayloadSchema
   baseDigest : String
   payload : Option OutputPayload
+  feature : Option (OutputBase × Coord) := none
   deriving Repr, DecidableEq
+
+def SlotPatch.toOutputPin (patch : SlotPatch) : Except OutputEditorError (ElemId × OutputPin) := do
+  if patch.schema != .modelOutputV1 then throw .legacyPinRequiresExplicitRemoval
+  let some payload := patch.payload | throw (.outputPinNotFound patch.id)
+  return (patch.noteId, { patchId := some patch.id, channel := patch.channel,
+                          baseDigest := patch.baseDigest, payload := payload, feature := patch.feature })
 
 inductive OutputRepatchStatus where
   | repatched
@@ -107,37 +116,41 @@ def sameSlot (noteId : ElemId) (channel : OutputChannel) (p : SlotPatch) : Bool 
 3. 丢弃同槽旧输出 pin 并挂上以新底料签名的新输出 pin。 -/
 def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
     (newPatchId : String) (noteId : ElemId) (channel : OutputChannel)
-    (payload : OutputPayload) (proj : OutputProjection) :
+    (payload : OutputPayload) (proj : OutputProjection) (expected : Option String := none)
+    (tolerance : Option Coord := none) :
     Except OutputEditorError (List SlotPatch) :=
-  match validate channel payload proj with
+  let observed := digest proj.base
+  match checkOutput channel payload proj (expected.getD observed) observed with
+  | .error .baseChanged => .error .outputContextChanged
   | .error reason => .error (.invalidPayload reason)
   | .ok () =>
       let existing := patches.filter (sameSlot noteId channel)
       if existing.all (fun p => isOutputSchema p.schema) then
-        let kept := patches.filter (fun p => !sameSlot noteId channel p)
-        let fresh : SlotPatch :=
-          { id := newPatchId
-            noteId := noteId
-            channel := channel
-            schema := .modelOutputV1
-            baseDigest := digest proj.base
-            payload := some payload }
-        .ok (kept ++ [fresh])
+        if tolerance.any (fun value => channel != .pitch || !acceptsFrames proj.base proj.base value) then
+          .error .invalidFeature
+        else
+          let kept := patches.filter (fun p => !sameSlot noteId channel p)
+          let fresh : SlotPatch :=
+            { id := newPatchId
+              noteId := noteId
+              channel := channel
+              schema := .modelOutputV1
+              baseDigest := observed
+              payload := some payload
+              feature := tolerance.map (fun value => (proj.base, value)) }
+          .ok (kept ++ [fresh])
       else
         .error .legacyPinRequiresExplicitRemoval
 
 /-- 严格对照 `OutputEditor.put/5`：先查未阻断区域，再校验 `expectedDigest` 防陈旧上下文，最后落库。 -/
 def outputPut (digest : OutputBase → String) (extracted : ExtractedOutput)
     (patches : List SlotPatch) (newPatchId : String) (noteId : ElemId)
-    (channel : OutputChannel) (payload : OutputPayload) (expectedDigest : String) :
+    (channel : OutputChannel) (payload : OutputPayload) (expectedDigest : String) (tolerance : Option Coord := none) :
     Except OutputEditorError (List SlotPatch) :=
   match fetchRegion extracted noteId channel with
   | .error err => .error err
   | .ok proj =>
-      if expectedDigest == digest proj.base then
-        putProjection digest patches newPatchId noteId channel payload proj
-      else
-        .error .outputContextChanged
+      putProjection digest patches newPatchId noteId channel payload proj (some expectedDigest) tolerance
 
 /-- 严格对照 `OutputEditor.repatch/2`：
 - 未找到目标输出 pin 返回 `.error (.outputPinNotFound patchId)`；
@@ -154,7 +167,7 @@ def outputRepatch (digest : OutputBase → String) (extracted : ExtractedOutput)
           match fetchRegion extracted patch.noteId patch.channel with
           | .error err => .error err
           | .ok proj =>
-              match putProjection digest patches newPatchId patch.noteId patch.channel payload proj with
+              match putProjection digest patches newPatchId patch.noteId patch.channel payload proj none (patch.feature.map Prod.snd) with
               | .ok nextPatches => .ok (nextPatches, .repatched)
               | .error reason => .ok (patches, .degraded reason)
       | _, _ => .error (.outputPinNotFound patchId)
