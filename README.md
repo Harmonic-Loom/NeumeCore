@@ -89,7 +89,7 @@ lake exe neume_core
 
 ## 模块与定理总览
 
-当前共 **90 个 `.lean` 文件**，包含 **493 条公开定理**（含私有辅助引理共 **680 条**）。
+当前共 **90 个 `.lean` 文件**，包含 **497 条公开定理**（含私有辅助引理共 **684 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
@@ -195,7 +195,7 @@ lake exe neume_core
 
 ### 9. Neume D5：模型输出干预、级联管线与双向隔离墙
 
-- [Output.lean](<NeumeCore/SVS/Output.lean>) & [OutputLaws.lean](<NeumeCore/SVS/OutputLaws.lean>)（35 条公开定理）：
+- [Output.lean](<NeumeCore/SVS/Output.lean>) & [OutputLaws.lean](<NeumeCore/SVS/OutputLaws.lean>)（37 条公开定理）：
   - `project` 按实际音素边界投影局部底料与帧窗口；`validate` 校验 duration 预算守恒与 pitch 点列递增/界内范围；精确有理数 `interpolate` 命中端点且 `applyValues` 保持音素段边界连续。
   - `merge` 对同阶段同轨多音符严格共享前置快照、互不污染，上游故障一票否决且在 `available = false` 时不伪造投影。
   - `OutputPipeline.runPipeline` 保证 Duration → Pitch → Result 有向级联，且下游 pitch 失败时不抹掉已取得的 duration 投影；`OutputEditor` 阻止上游冲突阻塞下的 pitch 写入，并与 `replace_pin` 共同构成 legacy/v2 ↔ `modelOutputV1` 双向隔离墙。
@@ -213,7 +213,7 @@ lake exe neume_core
 
 ## 不可省略的语义
 
-`PinTransfer` 的标签不改变历史；从历史快照提取 `scorePitchV2` 或 `pitchOffsetV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pitch 移植实验](docs/PIN_TRANSFER.md)。
+`PinTransfer` 的标签不改变历史；从历史快照提取 `scorePitchV2`、`pitchOffsetV2` 或已核对音素对应的 `phonemeDurationV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pin 移植实验](docs/PIN_TRANSFER.md)。
 
 SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校验预期游标，禁止直接提交外部计划；提交错误保留底层原因。详见 [ADR-001](docs/ADR-001-EDITING.md)。
 

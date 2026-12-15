@@ -198,18 +198,18 @@ def matchesFeature (policy : Acceptance) (reference observed : Slice) : Except E
   return reference.kind == observed.kind && offsets == observed.points.map Prod.fst &&
     (reference.points.zip observed.points).all fun (before, after) => accepts tolerance before.2 after.2
 
-private def compose (mode : Mode) (source target : Points) : Except Error Points := do
+def compose {Value : Type} (mode : Mode) (source target : List Value)
+    (key : Value → Int) (measure : Value → Coord) : Except Error (List Value) := do
   match mode with
   | .replace => return source
   | .merge tolerance =>
     if tolerance < 0 then throw .invalidTolerance
-    let mut merged := target
-    for (offset, value) in source do
-      match target.lookup offset with
-      | some existing =>
-        if !accepts tolerance value existing then throw (.conflict offset)
-      | none => merged := (offset, value) :: merged
-    return merged.mergeSort (fun left right => left.1 ≤ right.1)
+    let existing := fun value => target.find? (fun item => key item == key value)
+    let conflicts := fun value => (existing value).any fun old =>
+      !accepts tolerance (measure value) (measure old)
+    if let some value := source.find? conflicts then throw (.conflict (key value))
+    let additions := source.filter fun value => (existing value).isNone
+    return (target ++ additions).mergeSort (fun left right => key left ≤ key right)
 
 structure Prepared where
   command : SvsCommand
@@ -238,6 +238,24 @@ private def durationValues (digest : PinBase → String) (track : SvsTrack) (pat
     seen := value.segment.index :: seen
   return values
 
+private def readTarget {Value : Type} (track : SvsTrack) (request : Request) (channel : PinChannel)
+    (readValues : SvsPatch → Except Error (List Value)) : Except Error (Option Address × List Value) := do
+  match track.patches.filter (fun patch => patch.noteId == request.note && patch.pinChannel? == some channel) with
+  | [] => return (none, [])
+  | [old] => return (some (Address.mk request.cursor track.id old.pid), ← readValues old)
+  | _ => throw .ambiguousTarget
+
+private def prepareReplacement (digest : PinBase → String) (tag : Tag) (request : Request)
+    (track : SvsTrack) (previous : Option Address) (dictionary : Option String)
+    (channel : PinChannel) (payload : PinPayload) : Except Error Prepared := do
+  let descriptor ← (describePayload channel payload).mapError Error.pin
+  let base ← (deriveBase track.id track.notes none dictionary request.note descriptor).mapError Error.pin
+  let replacement := EditPatch.mkSvs request.fresh track.id request.note channel
+    (digest base) payload track.space.version
+  if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
+  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
+  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
+
 private def durationPlan (digest : PinBase → String) (probe : Probe) (tag : Tag) (source : SvsTrack)
     (patch : SvsPatch) (workspace : SvsWorkspace) (request : Request) : Except Error Prepared := do
   let some original := probe tag.snapshot source.id patch.noteId | throw (.correspondenceUnavailable patch.noteId)
@@ -247,29 +265,13 @@ private def durationPlan (digest : PinBase → String) (probe : Probe) (tag : Ta
   let some membership := findMembership (membershipsOf notes) request.note | throw (.pin (.unknownNote request.note))
   let some current := probe workspace track.id request.note | throw (.correspondenceUnavailable request.note)
   if original.phonemes != current.phonemes then throw (.correspondenceMismatch request.note)
-  let existing := track.patches.filter fun item => item.noteId == request.note && item.pinChannel? == some .duration
-  let (previous, prior) ← match existing with
-    | [] => pure (none, [])
-    | [old] => do
-      let prior ← durationValues digest track old current
-      pure (some (Address.mk request.cursor track.id old.pid), prior)
-    | _ => throw .ambiguousTarget
+  let (previous, prior) ← readTarget track request .duration fun old => durationValues digest track old current
   let moved := values.map fun value => { value with segment := segmentOf membership value.segment.index }
-  let mut combined := moved
-  if let .merge tolerance := request.mode then
-    if tolerance < 0 then throw .invalidTolerance
-    combined := prior
-    for value in moved do
-      match prior.find? (fun item => item.segment.index == value.segment.index) with
-      | none => combined := value :: combined
-      | some old =>
-        if !accepts tolerance old.durationTick value.durationTick then throw (.conflict value.segment.index)
-  let payload := PinPayload.phonemeDurationV2 (combined.mergeSort fun left right => left.segment.index ≤ right.segment.index)
-  let base ← (deriveBase track.id notes none (some current.dictionary) request.note (describe .phonemeDurationV2)).mapError Error.pin
-  let replacement := EditPatch.mkSvs request.fresh track.id request.note .duration (digest base) payload track.space.version
-  if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
-  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
-  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
+  let combined ← compose request.mode moved prior (fun value => Int.ofNat value.segment.index) (·.durationTick)
+  let payload := PinPayload.phonemeDurationV2 (match request.mode with
+    | .replace => combined.mergeSort fun left right => left.segment.index ≤ right.segment.index
+    | .merge _ => combined)
+  prepareReplacement digest tag request track previous (some current.dictionary) .duration payload
 
 def prepare (digest : PinBase → String) (session : Session) (request : Request)
     (probe : Probe := fun _ _ _ => none) :
@@ -288,24 +290,11 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   let channel := segment.kind.channel
   let track ← (Workspace.fetchTrack history.present request.track).mapError Error.workspace
   let some note := findNote (SvsTrack.notes track) request.note | throw (.pin (.unknownNote request.note))
-  let existing := track.patches.filter fun patch =>
-    patch.noteId == request.note && patch.pinChannel? == some channel
-  let (previous, prior) ← match existing with
-    | [] => pure (none, [])
-    | [old] => do
-      let prior ← extract digest track old
-      pure (some (Address.mk request.cursor request.track old.pid), prior.points)
-    | _ => throw .ambiguousTarget
-  let merged ← compose request.mode segment.points prior
+  let (previous, prior) ← readTarget track request channel fun old => do
+    return (← extract digest track old).points
+  let merged ← compose request.mode segment.points prior Prod.fst Prod.snd
   validate note merged
-  let payload := segment.kind.encode merged
-  let descriptor ← (describePayload channel payload).mapError Error.pin
-  let base ← (deriveBase request.track (SvsTrack.notes track) none none note.id descriptor).mapError Error.pin
-  let replacement := EditPatch.mkSvs request.fresh request.track note.id channel
-    (digest base) payload track.space.version
-  if !replacement.semanticsImplemented track.extras then throw (.pin .missingPinSemantics)
-  let discards := previous.toList.map fun address => (address.track, address.patch, "pin_transfer")
-  return ⟨.repatchPatches discards [replacement] "PinTransfer", tag.source, previous⟩
+  prepareReplacement digest tag request track previous none channel (segment.kind.encode merged)
 
 def transplant (digest : PinBase → String) (session : Session) (request : Request)
     (probe : Probe := fun _ _ _ => none) :

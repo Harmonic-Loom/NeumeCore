@@ -132,6 +132,14 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 
 `Main.lean` 汇总所有 `run` 入口，一次跑完 **587 项**检查（其中 61 项为公共架构与内容缓存场景）。
 
+### Pin 的判定和重放边界
+
+`Generic.PinBinding` 负责对齐候选、支持集证据及联合裁决。通道适配器选择支持集、容差和可表达条件。`PinBindingChecks` 的 NB01–17 分别用乐谱时间、谐波联合约束和带感受野的帧对齐检验这些边界；公共层无需认识音高或频谱。
+
+`projectIntent` 从原始 tick 投影，不从上次渲染的帧反推 tick。`SlotPatch.toOutputPin` 恢复原锚和摘要，不继承临时 Warp。允许输出帧窗等距平移不等于允许重采样；容差接受也不是重挂。
+
+`readTarget → compose → prepareReplacement → transplant` 是点列和音素时长共用的移植路径。成功合并保留全部目标项，仅补入目标缺少的键；音素对应和 tick 合法性由各自入口验证。`transplant_undo` 的前提是有效历史、位于末端且窗口至少为 2。
+
 ## 想改什么，改哪里
 
 | 你的需求 | 该动的文件 |

@@ -41,4 +41,15 @@ theorem transplant_undo {digest : PinBase → String} {session result : Session}
       exact Generic.run_single_edge_and_undo_restores replay PinLifecycle.svsCommand_replayConsistent
         valid window tip _ _ _ committed
 
+theorem merge_membership {Value : Type} {source target result : List Value}
+    {key : Value → Int} {measure : Value → Coord} {tolerance : Coord}
+    (merged : compose (.merge tolerance) source target key measure = .ok result) (value : Value) :
+    value ∈ result ↔ value ∈ target ∨
+      value ∈ source ∧ target.find? (fun item => key item == key value) = none := by
+  simp only [compose, bind, Except.bind, pure, Except.pure] at merged
+  split at merged <;> simp_all [throw]
+  split at merged <;> simp_all
+  subst result
+  simp [List.mem_mergeSort]
+
 end NeumeCore.PinTransfer

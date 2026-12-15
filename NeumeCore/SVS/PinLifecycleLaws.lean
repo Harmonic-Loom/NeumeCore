@@ -709,4 +709,16 @@ theorem replacePin_stalePin_rejected {Ph : Type}
     Bool.not_true, Bool.false_eq_true, ↓reduceIte,
     History.run_stalePin (Command.executeReplay defaultPatchIdMinter) h _ _ hne]
 
+theorem tempo_reprojects_tick {Ph : Type} (notes : List PinNote) (probe : NotePhonemes Ph)
+    (startOf : SegmentRef → Option Coord) (note : PinNote) (offset : Int) (value : Coord)
+    (found : findNote notes note.id = some note)
+    (valid : expressibleOrRedirect notes probe note.id (.scorePitchV2 [(offset, value)]) =
+      .ok (.scorePitchV2 [(offset, value)], false))
+    (warp : Warp) (frame : Coord)
+    (mapped : Warp.evalAt warp ((note.startTick : Coord) + offset) = some frame) :
+    projectIntent warp notes probe startOf note.id (.scorePitchV2 [(offset, value)]) =
+      .ok [.point .pitch frame value] := by
+  simp [projectIntent, valid, found, mapped, Except.mapError, bind, Except.bind, pure, Except.pure,
+    List.mapM, List.mapM.loop, PinPayload.schema]
+
 end NeumeCore.PinLifecycle

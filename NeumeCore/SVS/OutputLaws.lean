@@ -615,6 +615,22 @@ theorem output_and_replace_bidirectional_isolation (old new : PayloadSchema)
    putProjection_rejects_non_output_existing digest patches newPatchId noteId channel payload proj
      hvalid legacy hmem hslot hnonOut⟩
 
+theorem stale_feature_rejected (digest : OutputBase → String) (channel : OutputChannel)
+    (pin : OutputPin) (proj : OutputProjection) (reference : OutputBase) (tolerance : Coord)
+    (anchored : pin.feature = some (reference, tolerance))
+    (stale : (digest reference == pin.baseDigest) = false) :
+    checkPinOutput digest channel pin proj = .error .baseChanged := by
+  simp [checkPinOutput, anchored, checkOutput, inspectOutput, Generic.PinBinding.inspectAligned, stale]
+
+theorem replay_preserves_anchor {patch : SlotPatch} {note : ElemId} {pin : OutputPin}
+    (saved : patch.toOutputPin = .ok (note, pin)) :
+    pin.feature = patch.feature ∧ pin.baseDigest = patch.baseDigest ∧ pin.frameWarp = .identity := by
+  cases payload : patch.payload <;>
+    simp [SlotPatch.toOutputPin, payload, bind, Except.bind, pure, Except.pure] at saved
+  all_goals split at saved <;> simp_all [throw]
+  rw [← saved.2]
+  exact ⟨rfl, rfl, rfl⟩
+
 end Output
 
 end NeumeCore
