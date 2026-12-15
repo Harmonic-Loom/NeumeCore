@@ -1,4 +1,5 @@
 import NeumeCore.SVS.PinLifecycle
+import NeumeCore.Generic.DependencyGraph
 
 set_option autoImplicit false
 
@@ -64,6 +65,7 @@ structure Session where
   history : SvsHistory
   tags : List Tag := []
   origins : List Origin := []
+  parents : List (NodeId × NodeId) := []
   deriving Repr, DecidableEq
 
 inductive Error where
@@ -105,6 +107,48 @@ def trace (session : Session) (target : Address) : Option Origin :=
 def uses (session : Session) (source : Address) : List Origin :=
   session.origins.filter fun edge => edge.source == source || edge.previous == some source
 
+private def advance (session : Session) (next : SvsHistory) : Session :=
+  { session with history := next, parents := (next.cursor, session.history.cursor) :: session.parents }
+
+def edit (session : Session) (command : SvsCommand) (pin : Option NodeId := none)
+    (label : Option String := none) : Except Error Session := do
+  let next ← (History.run replay session.history command pin label).mapError Error.history
+  return advance session next
+
+private def descendsFrom (session : Session) (ancestor node : NodeId) : Bool :=
+  if node == ancestor then true else
+  match session.parents.lookup node <|> ((History.lookupNode session.history.nodes node).bind (·.parent)) with
+  | none => false
+  | some parent => if _earlier : parent < node then descendsFrom session ancestor parent else false
+termination_by node
+
+def lineage (session : Session) (observed : Address) : List Origin :=
+  let rec follow (address : Address) : List Origin → List Origin
+    | [] => []
+    | edge :: rest =>
+      if edge.target.track == address.track && edge.target.patch == address.patch &&
+          descendsFrom session edge.target.node address.node then
+        edge :: follow edge.source rest
+      else follow address rest
+  follow observed session.origins
+
+inductive Fact where
+  | input (track : TrackId) (note : ElemId) (digest : String)
+  | seed (stage : String) (value : Nat)
+  | intervention (address : Address)
+  | output (track : TrackId) (note : ElemId) (channel : PinChannel)
+  deriving Repr, DecidableEq
+
+structure Generation where
+  graph : Generic.DependencyGraph
+  fact : Fin graph.size → Fact
+
+def Generation.inputs (run : Generation) (node : Fin run.graph.size) : List Fact :=
+  (Generic.upstream run.graph node).map run.fact
+
+def Generation.impact (run : Generation) (node : Fin run.graph.size) : List Fact :=
+  (Generic.downstream run.graph node).map run.fact
+
 def validate (note : PinNote) (points : Points) : Except Error Unit := do
   let offsets := points.map Prod.fst
   if offsets.isEmpty || !decide (offsets.Pairwise (· < ·)) then throw .invalidPoints
@@ -134,6 +178,21 @@ def slice (digest : PinBase → String) (tag : Tag) : Except Error Slice := do
 
 def accepts (tolerance reference observed : Coord) : Bool :=
   decide (reference ≤ observed + tolerance ∧ observed ≤ reference + tolerance)
+
+inductive Acceptance where
+  | exact
+  | within (tolerance : Coord)
+  deriving Repr, DecidableEq
+
+def matchesFeature (policy : Acceptance) (reference observed : Slice) : Except Error Bool := do
+  let tolerance := match policy with
+    | .exact => 0
+    | .within value => value
+  if tolerance < 0 then throw .invalidTolerance
+  let offsets := reference.points.map Prod.fst
+  if offsets.isEmpty || !decide (offsets.Pairwise (· < ·)) then throw .invalidPoints
+  return reference.kind == observed.kind && offsets == observed.points.map Prod.fst &&
+    (reference.points.zip observed.points).all fun (before, after) => accepts tolerance before.2 after.2
 
 private def compose (mode : Mode) (source target : Points) : Except Error Points := do
   match mode with
@@ -190,6 +249,6 @@ def transplant (digest : PinBase → String) (session : Session) (request : Requ
   let next ← (History.run replay session.history plan.command (some request.cursor)
     (some "pin_transfer")).mapError Error.history
   let edge : Origin := ⟨plan.source, ⟨next.cursor, request.track, request.fresh⟩, plan.previous, request⟩
-  return { session with history := next, origins := edge :: session.origins }
+  return { advance session next with origins := edge :: session.origins }
 
 end NeumeCore.PinTransfer

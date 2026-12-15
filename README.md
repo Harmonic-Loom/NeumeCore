@@ -63,7 +63,7 @@ lake build
 lake exe neume_core
 ```
 
-可执行程序运行 **538 项检查**（含 5 项 Pin 提交边界回归及 22 项 Pin 移植实验）：
+可执行程序运行 **549 项检查**（含 5 项 Pin 提交边界回归及 33 项 Pin 移植实验）：
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
 - **48 项** Coconut WarpProvider 与跨坐标系 Tempo 复合检查（`WarpProviderChecks.lean`）；
@@ -75,7 +75,7 @@ lake exe neume_core
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
 - **20 项** Neume D4 pin carrier 生存矩阵、世代/probe/fallback（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
 - **28 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；
-- **22 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
+- **33 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
 - **20 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
@@ -212,7 +212,7 @@ lake exe neume_core
 
 ## 不可省略的语义
 
-`PinTransfer` 的标签不改变历史；从历史快照提取 `scorePitchV2` 或 `pitchOffsetV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。容差只用于显式合并同偏移点，不放宽身份摘要。见 [Pitch 移植实验](docs/PIN_TRANSFER.md)。
+`PinTransfer` 的标签不改变历史；从历史快照提取 `scorePitchV2` 或 `pitchOffsetV2` 后按目标音符重新签名。移植必须在历史末端提交一条边，撤销回目标前态，来源不是撤销父边。`lineage` 只沿真实祖先上的移植来源回溯，不串联兄弟分支的同名 patch。特征接受与点列合并各自指定容差，均不放宽身份摘要。见 [Pitch 移植实验](docs/PIN_TRANSFER.md)。
 
 SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校验预期游标，禁止直接提交外部计划；提交错误保留底层原因。详见 [ADR-001](docs/ADR-001-EDITING.md)。
 
@@ -242,6 +242,12 @@ SVS 重挂与替换从当前轨道取原件、音符和 extras。重挂必须校
 24. tempo 历史按 `editVersion` 读取完整快照；纯内容修改与删除 tempo 不得把旧 span 和当前元素表拼成伪历史。
 
 `Piece`、`Warp`、`Space`、`History`、`Workspace` 均不把证明字段揉进运行时数据；原始数据可独立构造/解析，合法性谓词（`Valid`）与定理在外部分离表达。
+
+## 重新生成与特征接受
+
+`Generation` 给宿主声明的 DAG 标注输入、Seed、干预地址和通道输出。`inputs` 与 `impact` 按节点查询，均包含自身。对干预地址调用 `lineage` 可以继续追溯创作来源，但不会把来源自动当作当前计算依赖。
+
+PT28–33 使用连续移植后归档的点列，以纯函数模拟 Seed 改变导致的数值漂移。`matchesFeature` 要求通道和相对 tick 序列相同；`.exact` 要求值相等，`.within` 逐点比较绝对差，包含边界。该判定不改写数据，不绕过 `slice` 的摘要检查，也不替用户选择合并方式。
 
 ## 边界与未覆盖范围
 

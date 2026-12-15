@@ -39,6 +39,27 @@ private abbrev graph : Generic.DependencyGraph where
       rcases member with equal | equal <;> subst parent <;> simp_all
     · simp at member
 
+private abbrev rendering : Generic.DependencyGraph where
+  size := 6
+  parents node := if node.val = 3 then [0, 1] else if node.val = 4 then [3, 2] else []
+  earlier node parent member := by
+    split at member
+    · simp at member
+      rcases member with equal | equal <;> subst parent <;> simp_all
+    · split at member
+      · simp at member
+        rcases member with equal | equal <;> subst parent <;> simp_all <;> decide
+      · simp at member
+
+private def regenerate (run : Generation) (pin : Slice) (node : Fin run.graph.size) : Slice :=
+  let shift := Generic.evaluate run.graph run.fact (fun _ fact (parents : List Coord) =>
+    match fact with
+    | .seed _ value => (value : Coord) / 2
+    | .input _ _ _ => 0
+    | .intervention _ => 0
+    | .output _ _ _ => parents.sum) node
+  { pin with points := pin.points.map fun (offset, value) => (offset, value + shift) }
+
 def run : IO Unit := do
   let base : SvsWorkspace := Workspace.empty "project" () {}
   let added ← requireOk (Workspace.addTrack base { id := "lead", kind := .vocal, metadata := (), extras := {} })
@@ -51,7 +72,7 @@ def run : IO Unit := do
   let prior := pitch "dst" "b" [(5, 63), (10, 63)]
   let first ← requireOk (History.run replay (History.new score 10 2) (.attachPatches [source]))
   let address := Address.mk first.cursor "lead" "src"
-  let saved ← requireOk (remember ⟨first, [], []⟩ address "take" "opening")
+  let saved ← requireOk (remember { history := first } address "take" "opening")
   let tag ← requireOk (locate saved "take")
   check "PT01 annotation does not edit the workspace" (saved.history == first && tag.annotation == "opening")
   check "PT02 duplicate name cannot silently retarget" (failed (remember saved address "take" "") (.duplicateTag "take"))
@@ -115,6 +136,65 @@ def run : IO Unit := do
       (describePayload .pitchOffset source.payload).toOption.isNone)
   let back ← requireOk (History.undo replay moved.history)
   check "PT22 offset transfer undoes in one step" (back.present == dual.present)
-  IO.println "All 22 NeumeCore PinTransfer checks passed."
+  let renamed ← requireOk (edit result (.renameTrack "lead" (some "take two")))
+  let observed := { target with node := renamed.history.cursor }
+  let second ← requireOk (remember renamed observed "second" "after rename")
+  check "PT23 observation is not creation" (trace second observed == none && lineage second observed == [edge])
+  let revised ← requireOk (edit second (.renameTrack "lead" (some "revision")))
+  let later ← requireOk (edit revised (.renameTrack "lead" (some "final")))
+  let chained ← requireOk (transplant digest later
+    { request with tag := "second", cursor := later.history.cursor, note := "a", fresh := "copy" })
+  let copy := Address.mk chained.history.cursor "lead" "copy"
+  let some copied := trace chained copy | throw (IO.userError "missing second origin")
+  check "PT24 source chain survives pruning of creation and observation"
+    (chained.history.rootSeq > observed.node && copied.source == observed && lineage chained copy == [copied, edge])
+  let undone ← requireOk (History.undo replay chained.history)
+  check "PT25 undo retains provenance but restores the destination"
+    (undone.present == later.history.present && lineage { chained with history := undone } copy == [copied, edge])
+  let sibling ← requireOk (edit { result with history := restored } (.attachPatches [expected]))
+  let twin := { target with node := sibling.history.cursor }
+  check "PT26 identical sibling patch is not a descendant" (lineage sibling twin == [] && lineage sibling target == [edge])
+  let overwrite ← requireOk (transplant digest renamed
+    { request with cursor := observed.node, fresh := "replacement", mode := .replace })
+  let replacement := Address.mk overwrite.history.cursor "lead" "replacement"
+  let some overwritten := trace overwrite replacement | throw (IO.userError "missing replacement")
+  check "PT27 previous destination is not a source hop"
+    (overwritten.previous == some observed && lineage overwrite replacement == [overwritten] &&
+      lineage overwrite observed == [edge])
+  let finalSession ← requireOk (remember chained copy "final" "")
+  let finalTag ← requireOk (locate finalSession "final")
+  let reference ← requireOk (slice digest finalTag)
+  let input := Fact.input "lead" "a" "lead/a"
+  let raw := Fact.output "lead" "a" .pitchOffset
+  let output := Fact.output "lead" "a" reference.kind.channel
+  let generation := fun (seed : Nat) => Generation.mk rendering fun node =>
+    match node.val with
+    | 0 => input
+    | 1 => .seed "curve" seed
+    | 2 => .intervention finalTag.source
+    | 3 => raw
+    | 4 => output
+    | _ => .output "lead" "b" .pitch
+  check "PT28 output includes input, seed and actual transferred intervention"
+    ((generation 1).inputs 4 == [input, .seed "curve" 1, .intervention copy, raw, output] &&
+      lineage finalSession finalTag.source == [copied, edge])
+  check "PT29 seed affects both stages but not the independent note or pin"
+    ((generation 1).impact 1 == [.seed "curve" 1, raw, output] &&
+      (generation 1).impact 2 == [.intervention copy, output])
+  let baseline := regenerate (generation 0) reference 4
+  let changed := regenerate (generation 1) reference 4
+  check "PT30 regeneration with zero shift matches archived points exactly"
+    (← requireOk (matchesFeature .exact reference baseline))
+  check "PT31 seed drift fails exact but meets inclusive feature tolerance"
+    (!(← requireOk (matchesFeature .exact reference changed)) &&
+      (← requireOk (matchesFeature (.within (1/2)) reference changed)) &&
+      !(← requireOk (matchesFeature (.within (1/3)) reference changed)))
+  check "PT32 tolerance never converts channels or changes sampling positions"
+    (!(← requireOk (matchesFeature (.within 100) reference { changed with kind := .pitchOffset })) &&
+      !(← requireOk (matchesFeature (.within 100) reference { changed with points := changed.points.drop 1 })))
+  check "PT33 invalid tolerance and stale identity remain errors"
+    (failed (matchesFeature (.within (-1)) reference reference) .invalidTolerance &&
+      failed (slice (fun _ => "wrong") finalTag) (.staleBase "copy"))
+  IO.println "All 33 NeumeCore PinTransfer checks passed."
 
 end NeumeCore.PinTransferChecks
