@@ -26,6 +26,7 @@ lake exe neume_core   # All 675 NeumeCore checks passed
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
 - **工具链锁定**：`lean-toolchain` 固定 `leanprover/lean4:v4.36.0`，Elan 会自动解析。
 - **纯度**：无 `sorry` / `admit` / 自定义 `axiom`，全部定理只依赖 `propext`、`Classical.choice`、`Quot.sound`。
+- **conformance vector**：`lake exe neume_core --emit-vectors <path>` 导出 JSON 向量（`op` / `trace` / `assert` 三级），供跨语言实现回放；格式见 [README](README.md#conformance-vector-导出)。
 
 这两条命令是唯一的验收口径。如果你改完代码跑不绿这两条，改动就是不成立的。
 
@@ -39,14 +40,14 @@ lake exe neume_core   # All 675 NeumeCore checks passed
 | **L0 精确时间** | `Coord.lean`、`Types.lean` | 坐标怎么表示？为什么禁止浮点进入这一层？ |
 | **L1 时间映射** | `Warp.lean`、`Op.lean`、`Space.lean`、`Anchor.lean`、`Transport.lean` | 区间如何映射 / 求逆 / 复合？墓碑为什么永久？ |
 | **L2 宿主接口** | `WarpProvider.lean` | `tick` 与 `frame` 两套坐标系如何互相穿越而不漂移？ |
-| **L3 编辑历史** | `History.lean`、`Track.lean`、`Workspace.lean`、`Command.lean`、`Resolve.lean` | 撤销树如何分叉与压缩？检查为什么分两阶段？ |
+| **L3 编辑历史** | `History.lean`、`Track.lean`、`Workspace.lean`、`Command.lean`、`Resolve.lean`、`OperationArchive.lean`、`Annotation.lean` | 撤销树如何分叉与压缩？检查为什么分两阶段？归档与标注如何重访历史？ |
 | **L4 语音学** | `Syllable.lean`、`Windowing.lean`、`PhonologyRef.lean` | melisma 组如何派生？窗口如何切？音素引用为何能跨编辑存活？ |
-| **L5 干预与输出** | `SVS/Workspace.lean`、`Pin.lean`、`PinLifecycle.lean`、`Output.lean` | 统一 `SvsWorkspace` 如何组织音符与 pin？pin 的身份底料由什么决定？ |
+| **L5 干预与输出** | `SVS/Workspace.lean`、`Pin.lean`、`PinLifecycle.lean`、`PinTransfer.lean`、`OutputCore.lean`、`OutputPipeline.lean`、`Output.lean` | 统一 `SvsWorkspace` 如何组织音符与 pin？pin 的身份底料由什么决定？输出干预如何投影、合并与隔离？ |
 | **L6 运行时与手势** | `RuntimeSpec.lean`、`Gestures.lean` | 渲染任务有哪些状态？手势如何编译为标准命令且保持可撤销？ |
 
 依赖是**单向**的：L0 → L1 → L2 → … → L6。逆序引用（例如在 `Coord.lean` 里 import `Pin.lean`）视为设计错误。
 
-公共架构扩展位于 `Generic/`（含 `Artifact`、`StageGraph`、`ContentCache`、`CheckEngine`、`Anchor`），不依赖这套 SVS 分层；`Instances/` 中的实例依赖公共协议，
+公共架构扩展位于 `Generic/`（含 `Protocol`、`DependencyGraph`、`Artifact`、`StageGraph`、`ContentCache`、`CheckEngine`、`PinBinding`、`Anchor`、`CheckPipeline`、`Repatch`、`Cascade` 等），不依赖这套 SVS 分层；`Instances/` 中的实例依赖公共协议，
 不能反向引用。设计与未完成的迁移范围见 [docs/GENERIC_ARCHITECTURE.md](docs/GENERIC_ARCHITECTURE.md)。
 `Generic/Anchor` 现在承载版本化捕获描述、运行时闭包、有序证据组合与强制门禁；SVS 的
 `scoreRegionV1`/`phonemeCorrespondenceV1`/`modelOutputBaseV1` 是它的首批实例，二维盲测实例见
@@ -125,7 +126,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 675 个场景，在你的实现上必须全部给出同样结果。**
+判据只有一条：**`*Checks.lean` 里的 675 个场景，在你的实现上必须全部给出同样结果**（用 `--emit-vectors` 导出后回放）。
 
 ## 5. 非目标（不要塞进内核）
 
@@ -139,7 +140,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：把 675 条检查抄成目标语言的测试。不要先写实现再补测试。
+1. **先跑通验收**：`lake exe neume_core --emit-vectors vectors.json`，用向量驱动目标语言的测试（`op` 级直接回放，`trace` 级按顺序重放，`assert` 级照 `*Checks.lean` 复现场景）。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。
@@ -159,6 +160,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 
 - [ ] `lake build` 无新增 warning
 - [ ] `lake exe neume_core` 全绿
+- [ ] `--emit-vectors` 仍能导出，且条数与 `lake exe neume_core` 打印的一致
 - [ ] 没有引入 `sorry` / `admit` / 自定义 `axiom`
 - [ ] 若改了语义：`README.md` 的检查条数与不变量清单已同步
 - [ ] 若加了定理：`#print axioms` 只出现 `propext`、`Classical.choice`、`Quot.sound`

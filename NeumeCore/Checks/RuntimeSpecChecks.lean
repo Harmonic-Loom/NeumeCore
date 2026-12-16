@@ -33,109 +33,149 @@ private def neumeGlobalsDecl : List (String × GlobalSpec) :=
   , ("voicing", .range 0 2)
   , ("mode", .enum ["stock", "fp"]) ]
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   -- 1. RenderJob 五态机
   let job0 : Job := { id := "j1", projectId := "p1", sourcePin := 7 }
-  check "RS01a new rejects empty job id"
-    (RenderJob.new (Artifact := String) (Err := String) "" "p1" 7) (.error .emptyJobId)
-  check "RS01b new rejects empty project id"
-    (RenderJob.new (Artifact := String) (Err := String) "j1" "" 7) (.error .emptyProjectId)
-  check "RS01c new creates queued job pinned to sourcePin"
-    (RenderJob.new (Artifact := String) (Err := String) "j1" "p1" 7) (.ok job0)
-  check "RS01d queued rejects direct complete"
-    (RenderJob.complete job0 (some "wav1")) (.error (.invalidTransition .queued .completed))
-  check "RS01e queued can cancel directly"
-    (RenderJob.cancel job0) (.ok { job0 with status := .cancelled })
+  vec "RS01a new rejects empty job id" "NeumeCore.RenderJob.new"
+    (("", "p1", 7) : String × String × Nat)
+    (fun (id, projectId, pin) => RenderJob.new (Artifact := String) (Err := String) id projectId pin)
+    (.error .emptyJobId)
+  vec "RS01b new rejects empty project id" "NeumeCore.RenderJob.new"
+    (("j1", "", 7) : String × String × Nat)
+    (fun (id, projectId, pin) => RenderJob.new (Artifact := String) (Err := String) id projectId pin)
+    (.error .emptyProjectId)
+  vec "RS01c new creates queued job pinned to sourcePin" "NeumeCore.RenderJob.new"
+    (("j1", "p1", 7) : String × String × Nat)
+    (fun (id, projectId, pin) => RenderJob.new (Artifact := String) (Err := String) id projectId pin)
+    (.ok job0)
+  vec "RS01d queued rejects direct complete" "NeumeCore.RenderJob.complete"
+    ((job0, some "wav1") : Job × Option String)
+    (fun (job, artifact) => RenderJob.complete job artifact)
+    (.error (.invalidTransition .queued .completed))
+  vec "RS01e queued can cancel directly" "NeumeCore.RenderJob.cancel" job0 RenderJob.cancel
+    (.ok { job0 with status := .cancelled })
 
   let jobRun : Job := { job0 with status := .running }
   let jobDone : Job := { job0 with status := .completed, artifact := some "wav1", error := none }
   let jobFail : Job := { job0 with status := .failed, artifact := none, error := some "boom" }
-  check "RS01f queued -> running -> completed preserves sourcePin"
-    (do let r ← RenderJob.start job0; RenderJob.complete r (some "wav1")) (.ok jobDone)
-  check "RS01g running rejects missing artifact"
-    (RenderJob.complete jobRun none) (.error .missingArtifact)
+  let started ← step "NeumeCore.RenderJob.start" job0 RenderJob.start
+  let finished ← match started with
+    | .ok running =>
+        step "NeumeCore.RenderJob.complete" ((running, some "wav1") : Job × Option String)
+          (fun (job, artifact) => RenderJob.complete job artifact)
+    | .error e => pure (.error e)
+  check "RS01f queued -> running -> completed preserves sourcePin" finished (.ok jobDone)
+  vec "RS01g running rejects missing artifact" "NeumeCore.RenderJob.complete"
+    ((jobRun, none) : Job × Option String)
+    (fun (job, artifact) => RenderJob.complete job artifact) (.error .missingArtifact)
+  let failNoReason ← step "NeumeCore.RenderJob.fail" ((jobRun, none) : Job × Option String)
+    (fun (job, reason) => RenderJob.fail job reason)
+  let failBoom ← step "NeumeCore.RenderJob.fail" ((jobRun, some "boom") : Job × Option String)
+    (fun (job, reason) => RenderJob.fail job reason)
   check "RS01h running -> failed rejects missing reason and accepts some"
-    (RenderJob.fail jobRun none, RenderJob.fail jobRun (some "boom"))
-    (.error .missingFailureReason, .ok jobFail)
-  check "RS01i terminal completed absorbs cancel and fail"
-    (RenderJob.cancel jobDone, RenderJob.fail jobDone (some "late"))
+    (failNoReason, failBoom) (.error .missingFailureReason, .ok jobFail)
+  let cancelDone ← step "NeumeCore.RenderJob.cancel" jobDone RenderJob.cancel
+  let failDone ← step "NeumeCore.RenderJob.fail" ((jobDone, some "late") : Job × Option String)
+    (fun (job, reason) => RenderJob.fail job reason)
+  check "RS01i terminal completed absorbs cancel and fail" (cancelDone, failDone)
     (.error (.invalidTransition .completed .cancelled),
       .error (.invalidTransition .completed .failed))
 
   -- 2. TrackMix 与 MixRouting
+  let mixBoundary ← step "NeumeCore.TrackMix.validate"
+    ({ gain := 0, pan := -1, mute := false, solo := true } : TrackMix) TrackMix.validate
+  let mixBadGain ← step "NeumeCore.TrackMix.validate"
+    ({ gain := q (-1) 10, pan := 0 } : TrackMix) TrackMix.validate
+  let mixBadPan ← step "NeumeCore.TrackMix.validate"
+    ({ gain := 1, pan := q 3 2 } : TrackMix) TrackMix.validate
   check "RS02a TrackMix validate accepts boundaries and rejects out-of-range"
-    (TrackMix.validate { gain := 0, pan := -1, mute := false, solo := true },
-      TrackMix.validate { gain := q (-1) 10, pan := 0 },
-      TrackMix.validate { gain := 1, pan := q 3 2 })
-    (true, false, false)
+    (mixBoundary, mixBadGain, mixBadPan) (true, false, false)
 
   let tC := mkTrack "track_c" false false "notes_c"
   let tA := mkTrack "track_a" true false "notes_a"
   let tB := mkTrack "track_b" false false "notes_b"
+  let audibleNoSolo ← step "NeumeCore.MixRouting.audibleTracks" [tC, tA, tB] MixRouting.audibleTracks
   check "RS02b no solo routes all unmuted tracks sorted by trackId"
-    ((MixRouting.audibleTracks [tC, tA, tB]).map RoutableTrack.trackId)
-    ["track_b", "track_c"]
+    (audibleNoSolo.map RoutableTrack.trackId) ["track_b", "track_c"]
 
   let sA := mkTrack "track_a" true true "notes_a"
   let sB := mkTrack "track_b" false true "notes_b"
   let sC := mkTrack "track_c" false false "notes_c"
+  let audibleSolo ← step "NeumeCore.MixRouting.audibleTracks" [sC, sA, sB] MixRouting.audibleTracks
   check "RS02c solo excludes non-solo and mute overrides solo"
-    ((MixRouting.audibleTracks [sC, sA, sB]).map RoutableTrack.trackId)
-    ["track_b"]
+    (audibleSolo.map RoutableTrack.trackId) ["track_b"]
 
-  check "RS02d all solo tracks muted yields empty audible list"
-    (MixRouting.audibleTracks [sA, sC]) []
+  vec "RS02d all solo tracks muted yields empty audible list" "NeumeCore.MixRouting.audibleTracks"
+    [sA, sC] MixRouting.audibleTracks []
 
-  check "RS02e routing is invariant under payload edits"
-    (MixRouting.audibleTracks ([sC, sA, sB].map (MixRouting.mapPayload (· ++ "_edited"))))
+  let editedC ← step "NeumeCore.MixRouting.mapPayload" (sC, "_edited")
+    (fun (t, suffix) => MixRouting.mapPayload (· ++ suffix) t)
+  let editedA ← step "NeumeCore.MixRouting.mapPayload" (sA, "_edited")
+    (fun (t, suffix) => MixRouting.mapPayload (· ++ suffix) t)
+  let editedB ← step "NeumeCore.MixRouting.mapPayload" (sB, "_edited")
+    (fun (t, suffix) => MixRouting.mapPayload (· ++ suffix) t)
+  let audibleEdited ← step "NeumeCore.MixRouting.audibleTracks" [editedC, editedA, editedB]
+    MixRouting.audibleTracks
+  check "RS02e routing is invariant under payload edits" audibleEdited
     ((MixRouting.audibleTracks [sC, sA, sB]).map (MixRouting.mapPayload (· ++ "_edited")))
 
   -- 3. GlobalsGate 与 TrackGlobals
-  check "RS03a valid globals pass gate"
-    (GlobalsGate.runGate neumeGlobalsDecl
-      [("energy", .num (q 3 2)), ("voicing", .num 1), ("mode", .sym "fp")])
-    .passed
+  vec "RS03a valid globals pass gate" "NeumeCore.GlobalsGate.runGate"
+    (neumeGlobalsDecl, [("energy", .num (q 3 2)), ("voicing", .num 1), ("mode", .sym "fp")])
+    (fun (declared, globals) => GlobalsGate.runGate declared globals) .passed
 
-  check "RS03b gate aggregates unknown, out-of-range, type mismatch, and bad enum without short-circuit"
-    (GlobalsGate.runGate neumeGlobalsDecl
+  vec "RS03b gate aggregates unknown, out-of-range, type mismatch, and bad enum without short-circuit"
+    "NeumeCore.GlobalsGate.runGate"
+    (neumeGlobalsDecl,
       [ ("ghost", .num 1)
       , ("energy", .num (q 5 2))
       , ("voicing", .sym "loud")
       , ("mode", .sym "gpu") ])
+    (fun (declared, globals) => GlobalsGate.runGate declared globals)
     (.vetoed
       [ { key := "ghost", reason := .unknownGlobal }
       , { key := "energy", reason := .outOfRange 0 2 }
       , { key := "voicing", reason := .notANumber }
       , { key := "mode", reason := .notInEnum ["stock", "fp"] } ])
 
-  check "RS03c empty declared globals vetoes any knob"
-    (GlobalsGate.runGate [] [("energy", .num 1)])
+  vec "RS03c empty declared globals vetoes any knob" "NeumeCore.GlobalsGate.runGate"
+    (([] : List (String × GlobalSpec)), [("energy", .num 1)])
+    (fun (declared, globals) => GlobalsGate.runGate declared globals)
     (.vetoed [{ key := "energy", reason := .unknownGlobal }])
 
-  check "RS03d mergeKnobs sets, overwrites, and deletes with none"
-    (TrackGlobals.mergeKnobs [("energy", .num 1), ("voicing", .num 1)]
+  vec "RS03d mergeKnobs sets, overwrites, and deletes with none" "NeumeCore.TrackGlobals.mergeKnobs"
+    ([("energy", .num 1), ("voicing", .num 1)],
       [("energy", .some (.num (q 3 2))), ("voicing", .none), ("breathiness", .some (.num (q 1 2)))])
+    (fun (current, updates) => TrackGlobals.mergeKnobs current updates)
     [("energy", .num (q 3 2)), ("breathiness", .num (q 1 2))]
 
-  check "RS03e putNsGlobals drops empty namespace shell when no voicebank or mix"
-    (TrackGlobals.putNsGlobals (some { globals := some [("energy", .num 1)] }) [])
-    none
+  vec "RS03e putNsGlobals drops empty namespace shell when no voicebank or mix"
+    "NeumeCore.TrackGlobals.putNsGlobals"
+    ((some { globals := some [("energy", .num 1)] } : Option NeumeExtras),
+      ([] : List (String × GlobalValue)))
+    (fun (ns, globals) => TrackGlobals.putNsGlobals ns globals) none
 
-  check "RS03f putNsGlobals preserves shell when voicebank is mounted"
-    (TrackGlobals.putNsGlobals
-      (some { globals := some [("energy", .num 1)], voicebank := some "vb/asaritsu" }) [])
+  vec "RS03f putNsGlobals preserves shell when voicebank is mounted"
+    "NeumeCore.TrackGlobals.putNsGlobals"
+    ((some { globals := some [("energy", .num 1)], voicebank := some "vb/asaritsu" } : Option NeumeExtras),
+      ([] : List (String × GlobalValue)))
+    (fun (ns, globals) => TrackGlobals.putNsGlobals ns globals)
     (some { globals := none, voicebank := some "vb/asaritsu" })
 
-  check "RS03g no-op globals update emits no history edge"
-    (TrackGlobals.updateGlobalsEdge
-      (some { globals := some [("energy", .num 1)] })
+  vec "RS03g no-op globals update emits no history edge" "NeumeCore.TrackGlobals.updateGlobalsEdge"
+    ((some { globals := some [("energy", .num 1)] } : Option NeumeExtras),
       [("energy", .some (.num 1))])
-    none
+    (fun (ns, updates) => TrackGlobals.updateGlobalsEdge ns updates) none
 
-  check "RS03h effective globals update emits new extras for history edge"
-    (TrackGlobals.updateGlobalsEdge none [("energy", .some (.num (q 3 2)))])
+  vec "RS03h effective globals update emits new extras for history edge"
+    "NeumeCore.TrackGlobals.updateGlobalsEdge"
+    ((none : Option NeumeExtras), [("energy", .some (.num (q 3 2)))])
+    (fun (ns, updates) => TrackGlobals.updateGlobalsEdge ns updates)
     (some (some { globals := some [("energy", .num (q 3 2))] }))
 
-  IO.println "All 22 NeumeCore RuntimeSpec checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore RuntimeSpec checks passed."
 
 end NeumeCore.RuntimeSpecChecks

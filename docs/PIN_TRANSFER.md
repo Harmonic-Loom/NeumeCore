@@ -38,4 +38,4 @@
 
 - [归档证明](../NeumeCore/Editing/OperationArchiveLaws.lean)：`record_revisit` 在节点号新鲜递增、父快照一致、提交检查点或命令重放正确时保证新状态可重访、旧状态不变。
 - [移植证明](../NeumeCore/SVS/PinTransferLaws.lean)：`citeFragment_independent` 验证引用不影响依赖查询；`transplantMany_undo` 验证有效历史上的单边提交与撤销。
-- [可执行场景](../NeumeCore/Checks/PinTransferChecks.lean)：PT01–37 覆盖移植及特征接受，PT38–60 覆盖归档、标注与影响，PT61–70 覆盖比较、引用和组合移植。
+- [可执行场景](../NeumeCore/Checks/PinTransferChecks.lean)：PT01–37 覆盖移植及特征接受，PT38–60 覆盖归档、标注与影响，PT61–71 覆盖比较、引用和组合移植。

@@ -48,7 +48,7 @@
 | `NeumeCore/Generic/` | 公共协议、DAG 与通用编排 |
 | `NeumeCore/SVS/` | 音节、音素、Pin、输出与 SVS 手势策略 |
 | `NeumeCore/Instances/` | 具体协议实现与旧行为兼容性证明 |
-| `NeumeCore/Checks/` | 各模块的可执行检查 |
+| `NeumeCore/Checks/` | 各模块的可执行检查；`Conformance/` 是向量记录器与 JSON 编码 |
 | `docs/`、`paper/` | 技术文档与 Typst 文章源稿 |
 
 根目录的 `NeumeCore.lean` 是统一导入入口，`Main.lean` 是检查程序入口（含基础坐标与 Warp 检查）。
@@ -62,6 +62,12 @@
 ```powershell
 lake build
 lake exe neume_core
+```
+
+导出跨语言 conformance vector（同一轮检查照常执行，全部通过才写文件）：
+
+```powershell
+lake exe neume_core --emit-vectors vectors.json
 ```
 
 可执行程序运行 **675 项检查**（含 5 项 Pin 提交边界回归及 71 项 Pin 移植与标注实验）：
@@ -90,9 +96,24 @@ lake exe neume_core
 
 第一阶段冷启动验收中，新 Agent 只读取 `.lean` 源码，用 Python 标准库独立复现了基础时间内核并运行 113 项自测；主代理另写的 22 个隐藏场景也全部通过。该实验只在一次性工作目录中进行、未入库，不是第二份生产实现，也不构成一般语义等价证明。
 
+## conformance vector 导出
+
+`lake exe neume_core --emit-vectors <path>` 在跑完全部检查后，把每条断言及其经过的内核调用写成 JSON（每条向量一行，整体是合法 JSON）。其它语言的实现可以直接回放：
+
+| `level` | 内容 | 回放方式 |
+| --- | --- | --- |
+| `op` | `{op, args, expect}`：一次内核调用 | 实现同名操作，参数按 JSON 解码后比较结果 |
+| `trace` | `{steps: [{op, args, result}], expect}`：状态演化脚本 | 按顺序重放（状态跨向量延续），逐步比较 `result`，最后比较 `expect` |
+| `assert` | `{expect}`：只有期望值 | 场景需照对应 `*Checks.lean` 复现；这类向量是回归基线 |
+
+- `op` 是内核声明的全限定名；`args` 只含纯数据。宿主回调（digest、probe、exec、minter、provider 等）不在 `args` 里，而是按名字登记在套件的 `fixtures` 中，定义见对应 `*Checks.lean`。
+- 值的编码：`Nat` / `Int` → number，`String` → string，`none` / `some x` → `null` / `x`，`Except.ok` / `Except.error` → `{"ok": …}` / `{"error": …}`，`List` / `Prod` → array（`Prod` 按 Lean 的右结合解释：`[a, b, c]` = `(a, (b, c))`），structure → object，其它构造子 → `{"$tag": 名称, "$args": [...]}`，非整数 `Coord` → `{"num": n, "den": d}`。`$` 前缀的键为保留字。
+- 编码由 `Repr` 文本解析得到，只依赖 `lean-toolchain` 锁定的版本；解析失败会让导出直接失败，不会写出残缺向量。
+- 套件内重名的 id（如 Resolve 的 `R04`）在导出时自动追加 `b`、`c`……，保证 `(suite, id)` 唯一。
+
 ## 模块与定理总览
 
-当前共 **99 个 `.lean` 文件**，包含 **512 条公开定理**（含私有辅助引理共 **700 条**）。
+当前共 **101 个 `.lean` 文件**，包含 **512 条公开定理**（含私有辅助引理共 **700 条**）。
 公共架构第一阶段新增 20 条公开定理，第二阶段净增 19 条；原有 SVS 模块仍保留各自的领域前提。
 第三阶段新增 2 条定理：输出级联通过固定 DAG 执行，并证明与原 Cascade 等价。
 输出数据与投影、SVS 管线策略、输出编辑分别位于 `SVS/OutputCore`、`SVS/OutputPipeline`、`SVS/Output`。
@@ -204,7 +225,7 @@ lake exe neume_core
   - `lowerPitchV2` 精确平移 offset 并保持 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
 - [Workspace.lean](<NeumeCore/SVS/Workspace.lean>)：统一 SVS 工程状态 `SvsWorkspace`（音符存于 `Track.elementsById`，Pin 统一为 `EditPatch PinPayload`，永久 ID 复用 `space.seen`，历史为 `History SvsWorkspace SvsCommand`），替代原 `PinLifecycle` / `Gestures` 的平行状态。
 - [PinLifecycle.lean](<NeumeCore/SVS/PinLifecycle.lean>) & [PinLifecycleLaws.lean](<NeumeCore/SVS/PinLifecycleLaws.lean>)：
-  - 全 7 种 schema 的 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1` 与 `mountBase` schema 错配拦截。
+   - 全部 5 种 payload schema 的 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1` 与 `mountBase` schema 错配拦截。
   - `expressible` 界内充要条件（`pitchCurveV2` 忽略 handle）、`expressibleOrRedirect` 优先保留可表达负载并在 melisma 漂移后仅重写 `unit`/`member`（复核失败保留原错）。
   - `lower` 统一处理点列、曲线手柄、音素时长和模型输出；不再接受宿主预先检查的替代结果。
 
@@ -275,8 +296,8 @@ PT28–33 使用连续移植后归档的点列，以纯函数模拟 Seed 改变�
 
 ## 下一阶段
 
-0. 将现有 SVS 输出兼容实例迁移到通用多阶段链 `Generic/StageSpec`（拆出 Duration / Pitch / Result 节点并应用候选/已验证门禁）；通用产物门禁、N 阶段链、单遍拓扑求值及检查/重签/两阶段级联的公共编排已就绪，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
-1. 在 [Main.lean](<Main.lean>) 增加零依赖 JSON conformance vector 导出模式，供跨语言新实现直接消费。
+0. 将现有 SVS 输出兼容实例迁移到通用多阶段链 `Generic/StageGraph` 的 `StageSpec`（拆出 Duration / Pitch / Result 节点并应用候选/已验证门禁）；通用产物门禁、N 阶段链、单遍拓扑求值及检查/重签/两阶段级联的公共编排已就绪，详见 [迁移边界](docs/GENERIC_ARCHITECTURE.md)。
+1. ~~零依赖 JSON conformance vector 导出~~（已完成：`lake exe neume_core --emit-vectors <path>`，格式见 [conformance vector 导出](#conformance-vector-导出)）。
 2. Neumu 并发与任务取消协议另用 TLA+ 描述，不混入这个纯函数包。
 
 文章式论述见 [docs/ARTICLE.md](<docs/ARTICLE.md>)；分层架构、术语正名与起源对照见

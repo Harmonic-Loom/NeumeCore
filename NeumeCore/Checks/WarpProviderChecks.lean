@@ -19,6 +19,9 @@ private def frameMetric (start stop : Coord) (atVersion : Version) : Anchor.Metr
 
 private def q (num den : Int) : Coord := Rat.divInt num den
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   let spans1 : TrackSpans TestId :=
     [(1, [("n1", (0, 480))])]
@@ -255,6 +258,6 @@ def run : IO Unit := do
       check "FT10 fractional NTSC frameRate stays exact"
         (Warp.mapInterval w 0 30) (.ok (.ok ((0 : Coord), 60)))
 
-  IO.println "All 48 NeumeCore WarpProvider checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore WarpProvider checks passed."
 
 end NeumeCore.WarpProviderChecks

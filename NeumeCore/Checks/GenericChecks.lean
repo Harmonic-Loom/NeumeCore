@@ -100,6 +100,9 @@ private def pipeFlags (before after : PipeContext) : List Bool :=
   (List.finRange (stageChain 2).size).map
     (affected (stageChain 2) (pipeSpec.view.changed before after))
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   let target : ScoreAdapter.Target := ("track", "note")
   let bound := bind ScoreAdapter.dependencies score target
@@ -332,6 +335,6 @@ def run : IO Unit := do
   let v2Policy := { pipePolicy with implId := fun n => s!"v2:stage{n.val}" }
   assertEqual "GA61 model implementation version change bypasses stale cache"
     (cachedRun pipeSpec v2Policy ctx0 ⟨2, by decide⟩ firstRun.2.1 |>.2.2) false
-  IO.println "All 61 NeumeCore Generic checks passed."
+  IO.println s!"All {← NeumeCore.CheckSupport.suiteCount} NeumeCore Generic checks passed."
 
 end NeumeCore.GenericChecks

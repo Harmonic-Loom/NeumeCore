@@ -53,6 +53,9 @@ private def mkTempoInsertBatch (id : ElemId) (afterId : Option ElemId)
 private def execR := Command.executeReplay (V := WVal) (Meta := WMeta) (Extras := WExtras)
   (Payload := WPayload) defaultPatchIdMinter
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   let ws0 : TestWS := Workspace.empty "WSpc_1" "" "" 480 (some (100 : Coord))
   let vocal := mkTrack "vocal" .vocal
@@ -420,6 +423,6 @@ def run : IO Unit := do
   check "W12e missing new tempo visibly kills only frame anchor"
     (deletedA.patches.length, deletedA.deadPatches.length) (2, 1)
 
-  IO.println "All 52 NeumeCore Workspace/Command checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore Workspace/Command checks passed."
 
 end NeumeCore.WorkspaceChecks

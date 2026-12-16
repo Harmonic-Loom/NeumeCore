@@ -1,6 +1,6 @@
 # 从编辑器语义到可执行数学：Neume 内核形式化笔记
 
-> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存、与通道无关的锚点闭包）的可执行实现与机器检查证明（99 个 `.lean` 文件、512 条公开定理 / 含私有引理 700 条、675 项可执行检查，0 `sorry`，零外部依赖）。
+> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存、与通道无关的锚点闭包）的可执行实现与机器检查证明（101 个 `.lean` 文件、512 条公开定理 / 含私有引理 700 条、675 项可执行检查，0 `sorry`，零外部依赖）。
 
 ## 摘要
 
@@ -145,16 +145,16 @@ D3 把 stable phonology ref 抽成 [PhonologyRef.lean](<../NeumeCore/SVS/Phonolo
 
 D4 把 pin 的持久化身份抽成 [Pin.lean](<../NeumeCore/SVS/Pin.lean>) 与 [PinLaws.lean](<../NeumeCore/SVS/PinLaws.lean>)。descriptor 由 payload schema 分派 carrier/base，而不是由最终 runtime 端口反推；seed、backend、Pure-FP manifest 和 worker 路径没有进入任何底料字段。
 
-21 条定理把 survival matrix 变成可机检契约：`Pin<S>` 只钉 track/note origin 与 `note_tick`，所以改词、换声库、改音高和拖动不炸，merge 吸收或跨轨 origin 变化必炸；`Pin<Co<S,Ph>>` 另外钉 unit、全组 lyric/phonemes 和字典级 phonology digest，所以组外编辑不炸，组内输入事实、dictionary 或组头迁移必炸。legacy 续音继续忽略自身歌词和显式音素，保持旧工程语义。
+19 条定理把 survival matrix 变成可机检契约：`Pin<S>` 只钉 track/note origin 与 `note_tick`，所以改词、换声库、改音高和拖动不炸，merge 吸收或跨轨 origin 变化必炸；`Pin<Co<S,Ph>>` 另外钉 unit、全组 lyric/phonemes 和字典级 phonology digest，所以组外编辑不炸，组内输入事实、dictionary 或组头迁移必炸。legacy 载荷已退役，不再有独立语义。
 
-位置性 ref 的安全边界因此清晰：D3 负责确定性解析和机械重定，D4 的 base 负责先让语义漂移显式冲突，repatch 才允许重签。版本门禁拒绝一切世代降级，纯 score v2 不触发音素 probe，含任何 v2 的批次不得回退 legacy 猜解。最后，`pinChannelSpec` 直接复用 C3：静态 projection/digest 对 probe payload 放行，但 transport 死亡仍在 Neume 裁决之前一票否决。
+位置性 ref 的安全边界因此清晰：D3 负责确定性解析和机械重定，D4 的 base 负责先让语义漂移显式冲突，repatch 才允许重签。纯 score 载荷不触发音素 probe；涉及模型输出的替换被隔离墙拒绝，不存在 legacy 回退路径。最后，`pinChannelSpec` 直接复用 C3：静态 projection/digest 对 probe payload 放行，但 transport 死亡仍在 Neume 裁决之前一票否决。
 
 ## 17. 从 D4 生命周期编排到 D5 输出干预、状态机与手势联动
 
 在 D4 静态底料之后，内核继续补齐了四层核心编排语义：
 
-1. **D4 Pin 生命周期编排**（[PinLifecycle.lean](<../NeumeCore/SVS/PinLifecycle.lean>)、[PinLifecycleLaws.lean](<../NeumeCore/SVS/PinLifecycleLaws.lean>)，36 条公开定理）：把 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`expressible` / `redirect`、完整 `Lower.lower`（非输出 later-write-wins 与输出 `ambiguousOutputPins` 拒绝）、`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe`（静态短路、lowering 失败仍聚合身份冲突），以及 `repatch`（全降级零边、混合单边）与 `replacePin` 接入统一 `SvsHistory` 一步 undo 精确还原。
-2. **D5 模型输出干预与级联管线**（[Output.lean](<../NeumeCore/SVS/Output.lean>)、[OutputLaws.lean](<../NeumeCore/SVS/OutputLaws.lean>)，35 条公开定理）：建模 `model_output_v1` 局部投影、精确有理数线性插值、`merge` 同阶段快照隔离与上游否决、`OutputPipeline`（Duration → Pitch → Result 级联且 pitch 失败保留 duration 投影）以及 `OutputEditor` 与 `replace_pin` 共同构成的 普通 ↔ `modelOutputV1` 双向隔离墙。
+1. **D4 Pin 生命周期编排**（[PinLifecycle.lean](<../NeumeCore/SVS/PinLifecycle.lean>)、[PinLifecycleLaws.lean](<../NeumeCore/SVS/PinLifecycleLaws.lean>)，35 条公开定理）：把 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`expressible` / `redirect`、完整 `Lower.lower`（非输出 later-write-wins 与输出 `ambiguousOutputPins` 拒绝）、`adjudicate` 跳过 `modelOutputV1`、三阶段 `checkedProbe`（静态短路、lowering 失败仍聚合身份冲突），以及 `repatch`（全降级零边、混合单边）与 `replacePin` 接入统一 `SvsHistory` 一步 undo 精确还原。
+2. **D5 模型输出干预与级联管线**（[Output.lean](<../NeumeCore/SVS/Output.lean>)、[OutputLaws.lean](<../NeumeCore/SVS/OutputLaws.lean>)，37 条公开定理）：建模 `model_output_v1` 局部投影、精确有理数线性插值、`merge` 同阶段快照隔离与上游否决、`OutputPipeline`（Duration → Pitch → Result 级联且 pitch 失败保留 duration 投影）以及 `OutputEditor` 与 `replace_pin` 共同构成的 普通 ↔ `modelOutputV1` 双向隔离墙。
 3. **轻量纯状态机三件套**（[RuntimeSpec.lean](<../NeumeCore/SVS/RuntimeSpec.lean>)、[RuntimeSpecLaws.lean](<../NeumeCore/SVS/RuntimeSpecLaws.lean>)，27 条公开定理）：`RenderJob` 五态纯值状态机、`TrackMix` 校验与 `solo`/`mute` 路由矩阵（载荷无关性）、以及 `GlobalsGate` 无短路门禁与 `TrackGlobals` 合并/无壳清理/无变化不落边。
 4. **跨层手势降级联动**（[Gestures.lean](<../NeumeCore/SVS/Gestures.lean>)、[GesturesLaws.lean](<../NeumeCore/SVS/GesturesLaws.lean>)，11 条公开定理）：把 `SplitNote`（右子自动补 melisma 旗标并接续组）、`MergeNotes`（`into` 留内容、被吸收 pin 由原生 `Transport` 重定签并显式报告 `movedPins`、触发 `scoreRegionV1` 冲突与 `ambiguousOutputPins`）与 `DragNoteAcrossTracks`（清除 melisma 旗标、源 pin 被判死进墓地且零迁移）编译为标准 `SvsCommand.batch`，接回 D1/D4/D5 与单边 `SvsHistory` undo。
 

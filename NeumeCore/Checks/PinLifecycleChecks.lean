@@ -4,7 +4,7 @@ import NeumeCore.SVS.PinLifecycleLaws
 /-!
 # NeumeCore.PinLifecycleChecks
 
-D4 Pin 生命周期编排的可执行检查（34 项）：
+D4 Pin 生命周期编排的可执行检查（33 项）：
 - `describePayload` 通道隔离；
 - `phonology_digest` 缺失门禁、`modelOutputV1` 提取拒绝、`mountBase` schema 校验；
 - `expressible` 全 schema 界内/handle/ref 校验；
@@ -80,60 +80,101 @@ private def mkHistory (patches : List SvsPatch) (score : List PinNote := notes) 
     checkpointInterval := 100
     maxEdges := 100 }
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := ["testDigest", "npTwo", "npShort", "defaultPatchIdMinter", "replay"]
+
 def run : IO Unit := do
   -- PL01–PL02: describePayload 通道隔离
+  let dp1 ← step "NeumeCore.PinLifecycle.describePayload"
+    ((.pitch, .scorePitchV2 [(0, 60)]) : PinChannel × PinPayload)
+    (fun (ch, pl) => describePayload ch pl)
+  let dp2 ← step "NeumeCore.PinLifecycle.describePayload"
+    ((.duration, .phonemeDurationV2 [{ segment := ⟨"n1", 0, 0⟩, durationTick := 96 }]) : PinChannel × PinPayload)
+    (fun (ch, pl) => describePayload ch pl)
   check "PL01 describePayload accepts matching pitch and duration payloads"
-    (describePayload .pitch (.scorePitchV2 [(0, 60)]),
-      describePayload .duration (.phonemeDurationV2 [{ segment := ⟨"n1", 0, 0⟩, durationTick := 96 }]))
+    (dp1, dp2)
     (.ok (describe .scorePitchV2), .ok (describe .phonemeDurationV2))
 
+  let dp3 ← step "NeumeCore.PinLifecycle.describePayload"
+    ((.pitch, .phonemeDurationV2 []) : PinChannel × PinPayload)
+    (fun (ch, pl) => describePayload ch pl)
+  let dp4 ← step "NeumeCore.PinLifecycle.describePayload"
+    ((.duration, .pitchCurveV2 []) : PinChannel × PinPayload)
+    (fun (ch, pl) => describePayload ch pl)
+  let dp5 ← step "NeumeCore.PinLifecycle.describePayload"
+    ((.pitch, .modelOutputV1 .duration (.duration [10])) : PinChannel × PinPayload)
+    (fun (ch, pl) => describePayload ch pl)
   check "PL02 describePayload rejects cross-channel and mismatched modelOutput"
-    (describePayload .pitch (.phonemeDurationV2 []),
-      describePayload .duration (.pitchCurveV2 []),
-      describePayload .pitch (.modelOutputV1 .duration (.duration [10])))
+    (dp3, dp4, dp5)
     (.error (.channelPayloadMismatch .pitch .phonemeDurationV2),
       .error (.channelPayloadMismatch .duration .pitchCurveV2),
       .error (.channelPayloadMismatch .pitch .modelOutputV1))
 
   -- PL03–PL05: phonology_digest 门禁、modelOutput 提取拒绝、mountBase 校验
-  check "PL03 correspondence requires phonologyDigest when voicebank is present"
-    (deriveBase "vocal" notes (some "vb-1") none "n1" (describe .phonemeDurationV2))
+  vec "PL03 correspondence requires phonologyDigest when voicebank is present"
+    "NeumeCore.PinLifecycle.deriveBase"
+    ("vocal", notes, (some "vb-1" : Option String), (none : Option String), "n1",
+      describe .phonemeDurationV2)
+    (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
     (.error (.missingPhonologyDigest "vocal"))
 
-  check "PL04 scoreRegionV1 succeeds even when phonologyDigest is missing"
-    (deriveBase "vocal" notes (some "vb-1") none "n1" (describe .scorePitchV2))
+  vec "PL04 scoreRegionV1 succeeds even when phonologyDigest is missing"
+    "NeumeCore.PinLifecycle.deriveBase"
+    ("vocal", notes, (some "vb-1" : Option String), (none : Option String), "n1",
+      describe .scorePitchV2)
+    (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
     (.ok (.scoreRegionV1 { trackId := "vocal", noteId := "n1", coordinates := "note_tick" }))
 
+  let mb ← step "NeumeCore.PinLifecycle.mountBase"
+    ("vocal", notes, (none : Option String), (none : Option String), "n1",
+      describe .phonemeDurationV2,
+      (some (.scoreRegionV1 (deriveScoreRegionV1 "vocal" noteA)) : Option PinBase))
+    (fun (trackId, ns, vb, ph, nid, d, b) => mountBase trackId ns vb ph nid d b)
+  let dbOut ← step "NeumeCore.PinLifecycle.deriveBase"
+    ("vocal", notes, (none : Option String), (none : Option String), "n1", describe .modelOutputV1)
+    (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
   check "PL05 mountBase rejects schema mismatch and modelOutput extraction"
-    (mountBase "vocal" notes none none "n1" (describe .phonemeDurationV2)
-        (some (.scoreRegionV1 (deriveScoreRegionV1 "vocal" noteA))),
-      deriveBase "vocal" notes none none "n1" (describe .modelOutputV1))
+    (mb, dbOut)
     (.error (.pinBaseSchemaMismatch .phonemeCorrespondenceV1 .scoreRegionV1),
       .error .outputExtractionRequired)
 
   -- PL06–PL09: expressible 全 schema 校验
+  let ex1 ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1", (.scorePitchV2 [(0, 60), (479, 62)] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
+  let ex2 ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1", (.scorePitchV2 [(480, 60)] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
+  let ex3 ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1", (.scorePitchV2 [(-1, 60)] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   check "PL06 scorePitchV2 checks half-open note span [0, span)"
-    (expressible notes npTwo "n1" (.scorePitchV2 [(0, 60), (479, 62)]),
-      expressible notes npTwo "n1" (.scorePitchV2 [(480, 60)]),
-      expressible notes npTwo "n1" (.scorePitchV2 [(-1, 60)]))
+    (ex1, ex2, ex3)
     (.ok (),
       .error (.pitchOffsetOutOfRange "n1" 480 480),
       .error (.pitchOffsetOutOfRange "n1" (-1) 480))
 
-  check "PL07 pitchCurveV2 ignores out-of-range Bezier handles"
-    (expressible notes npTwo "n1"
+  let ex7 ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1",
       (.pitchCurveV2
         [{ offsetTick := 0, value := 60, handleRight := some (600, 4) },
-         { offsetTick := 479, value := 62, handleLeft := some (-200, -4) }]))
+         { offsetTick := 479, value := 62, handleLeft := some (-200, -4) }] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
+  check "PL07 pitchCurveV2 ignores out-of-range Bezier handles"
+    ex7
     (.ok ())
 
+  let ex8a ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1b", (.phonemeDurationV2 [{ segment := ⟨"n1", 1, 0⟩, durationTick := 96 }] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
+  let ex8b ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1b", (.phonemeDurationV2 [{ segment := ⟨"n1b", 0, 0⟩, durationTick := 96 }] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
+  let ex8c ← step "NeumeCore.PinLifecycle.expressible"
+    (notes, "n1b", (.phonemeDurationV2 [{ segment := ⟨"n1", 1, 1⟩, durationTick := 96 }] : PinPayload))
+    (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   check "PL08 phonemeDurationV2 checks unit/member match and phoneme bounds"
-    (expressible notes npTwo "n1b"
-        (.phonemeDurationV2 [{ segment := ⟨"n1", 1, 0⟩, durationTick := 96 }]),
-      expressible notes npTwo "n1b"
-        (.phonemeDurationV2 [{ segment := ⟨"n1b", 0, 0⟩, durationTick := 96 }]),
-      expressible notes npTwo "n1b"
-        (.phonemeDurationV2 [{ segment := ⟨"n1", 1, 1⟩, durationTick := 96 }]))
+    (ex8a, ex8b, ex8c)
     (.ok (),
       .error (.segmentRefMismatch "n1b" ⟨"n1b", 0, 0⟩),
       .error (.phonemeIndexOutOfRange 1 1))
@@ -141,17 +182,26 @@ def run : IO Unit := do
   -- PL10–PL12: expressibleOrRedirect
   let brokenGroupNotes := [noteA, mkNote "n1b" 720 960 "ignored" true]
   let driftedDurPayload := PinPayload.phonemeDurationV2 [{ segment := ⟨"n1", 1, 0⟩, durationTick := 96 }]
+  let er10 ← step "NeumeCore.PinLifecycle.expressibleOrRedirect"
+    (notes, "n1b", driftedDurPayload)
+    (fun (ns, nid, pl) => expressibleOrRedirect ns npTwo nid pl)
   check "PL10 expressibleOrRedirect keeps valid payload unredirected"
-    (expressibleOrRedirect notes npTwo "n1b" driftedDurPayload)
+    er10
     (.ok (driftedDurPayload, false))
 
+  let er11 ← step "NeumeCore.PinLifecycle.expressibleOrRedirect"
+    (brokenGroupNotes, "n1b", driftedDurPayload)
+    (fun (ns, nid, pl) => expressibleOrRedirect ns npTwo nid pl)
   check "PL11 expressibleOrRedirect rewrites drifted unit/member while keeping index"
-    (expressibleOrRedirect brokenGroupNotes npTwo "n1b" driftedDurPayload)
+    er11
     (.ok (.phonemeDurationV2 [{ segment := ⟨"n1b", 0, 0⟩, durationTick := 96 }], true))
 
   let oobDurPayload := PinPayload.phonemeDurationV2 [{ segment := ⟨"n1", 1, 1⟩, durationTick := 96 }]
+  let er12 ← step "NeumeCore.PinLifecycle.expressibleOrRedirect"
+    (brokenGroupNotes, "n1b", oobDurPayload)
+    (fun (ns, nid, pl) => expressibleOrRedirect ns npShort nid pl)
   check "PL12 expressibleOrRedirect returns original error if redirected payload is still out of bounds"
-    (expressibleOrRedirect brokenGroupNotes npShort "n1b" oobDurPayload)
+    er12
     (.error (.segmentRefMismatch "n1b" ⟨"n1", 1, 1⟩))
 
   -- PL13–PL15: Lower.lower
@@ -163,8 +213,12 @@ def run : IO Unit := do
     { patchId := "p2", channel := .pitch, noteId := "n1b"
       descriptor := describe .pitchCurveV2, baseDigest := "d"
       payload := .pitchCurveV2 [{ offsetTick := 10, value := 62, handleRight := some (50, 2) }] }
+  let lowerP1 ← step "NeumeCore.PinLifecycle.lower" ([pV2], notes)
+    (fun (pins, ns) => lower pins ns)
+  let lowerC1 ← step "NeumeCore.PinLifecycle.lower" ([cV2], notes)
+    (fun (pins, ns) => lower pins ns)
   check "PL13 lower shifts v2 pitch/curve offsets without clamping and preserves handles"
-    (lower [pV2] notes, lower [cV2] notes)
+    (lowerP1, lowerC1)
     (.ok { pitch := [("n1b", .pitchPoints [(470, 60), (780, 65)])], duration := [] },
       .ok { pitch := [("n1b", .pitchCurve [{ tick := 490, value := 62, handleLeft := none, handleRight := some (50, 2) }])], duration := [] })
 
@@ -172,8 +226,10 @@ def run : IO Unit := do
     { patchId := "d1", channel := .duration, noteId := "n1b"
       descriptor := describe .phonemeDurationV2, baseDigest := "d"
       payload := .phonemeDurationV2 [{ segment := ⟨"n9", 0, 0⟩, durationTick := 96 }] }
+  let lowerBad ← step "NeumeCore.PinLifecycle.lower" ([dV2Bad], notes)
+    (fun (pins, ns) => lower pins ns)
   check "PL14 lower rejects drifted duration v2 segment ref loudly"
-    (lower [dV2Bad] notes)
+    lowerBad
     (.error (.segmentRefMismatch "n1b" ⟨"n9", 0, 0⟩))
 
   let pV2b : ResolvedPin := { pV2 with patchId := "p1b", payload := .scorePitchV2 [(0, 72)] }
@@ -181,10 +237,14 @@ def run : IO Unit := do
     { patchId := "po", channel := .pitch, noteId := "n1b"
       descriptor := describe .modelOutputV1, baseDigest := "bo"
       payload := .modelOutputV1 .pitch (.pitch [(0, 60)]) }
+  let lowerW1 ← step "NeumeCore.PinLifecycle.lower" ([pV2, pV2b], notes)
+    (fun (pins, ns) => lower pins ns)
+  let lowerW2 ← step "NeumeCore.PinLifecycle.lower" ([pV2, outPin], notes)
+    (fun (pins, ns) => lower pins ns)
+  let lowerW3 ← step "NeumeCore.PinLifecycle.lower" ([outPin, pV2], notes)
+    (fun (pins, ns) => lower pins ns)
   check "PL15 lower applies later-write-wins for non-output and rejects ambiguous output pins"
-    (lower [pV2, pV2b] notes,
-      lower [pV2, outPin] notes,
-      lower [outPin, pV2] notes)
+    (lowerW1, lowerW2, lowerW3)
     (.ok { pitch := [("n1b", .pitchPoints [(480, 72)])], duration := [] },
       .error (.ambiguousOutputPins .pitch "n1b"),
       .error (.ambiguousOutputPins .pitch "n1b"))
@@ -333,6 +393,6 @@ def run : IO Unit := do
   check "PL34 restoring correspondence reprojects the same duration intent without rebinding"
     (initial, blocked, (render "ph/1").toOption)
     (some [.duration ⟨"n1", 1, 0⟩ 60 20], true, initial)
-  IO.println "All 33 NeumeCore PinLifecycle checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore PinLifecycle checks passed."
 
 end NeumeCore.PinLifecycleChecks

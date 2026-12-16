@@ -95,7 +95,7 @@ SVS 领域最贵的成本不是算力，是**同一个东西在不同层被叫�
 | 墓地 | graveyard | 死亡 pin 的暂存区，不迁移、不复活 | 不是回收站 |
 | 世代 | generation | schema 版本代的单调序 | 只升不降 |
 | 模型输出干预 | `model_output_v1` | 钉住可重放的局部模型输出 | 不含 seed/backend 等执行身份 |
-| 隔离墙 | isolation | legacy 与 v2、输出与非输出的双向不可跨越 | 禁止静默 fallback |
+| 隔离墙 | isolation | 普通意图与模型输出、输出写入与普通替换的双向不可跨越 | 禁止静默 fallback |
 
 ## 输出（L5）
 

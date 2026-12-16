@@ -1,7 +1,7 @@
 # 公共语义契约与实现精化
 
 本分支开始将公共编辑契约与现有 SVS 策略分开。第一阶段采用增量方式：新增公共层和
-适配实例，保留原有模块、API、行为与 425 项检查。第二阶段已接入检查、批量重签与输出级联的
+适配实例，保留原有模块、API、行为与当时的 425 项检查（第一阶段基线，现行总数见 README）。第二阶段已接入检查、批量重签与输出级联的
 通用编排，并保留全输入行为等价证明。领域负载、身份推导和声学语义没有因此自动泛化。
 
 ## 1. 三种状态不能混用
@@ -227,8 +227,9 @@ SVS 数据与投影位于 `SVS/OutputCore`；时长/音高生产者、通道切�
   停止收集。失败摘要优先级固定为歧义 > 缺失 > 拒绝 > 需重绑；多个成功候选指向不同位置时报告
   `.ambiguous`。`Gate` 只允许叶子与合取，可绕过的 `AnyOf` 在类型上不能成为门禁；`Guarded` 把
   强制门禁与可替代条件分开：门禁失败时即使选择枝成功也不执行意图，但两类证据仍完整保留。
-  `Generic/PinBinding.inspectScope` 继续在先完成单项对齐后，把已运输的位置
-  交给联合可实现性检查；逐项通过不替代联合检查。
+  `Generic/PinBinding.inspectScope` 提供联合可实现性检查（先完成单项对齐，再把已运输的位置
+  交给联合裁决；逐项通过不替代联合检查）。它是公共层能力，目前由 `PinBindingChecks` 覆盖，
+  SVS 生产路径尚未接入。
 - SVS 的三个既有底料已接入同一套 Anchor 求值器：`PinLifecycle.inspectSupport` 通过
   `scoreRegionInterpreter` / `phonemeCorrespondenceInterpreter` 处理 `scoreRegionV1` 与
   `phonemeCorrespondenceV1`，`OutputCore.checkPinOutput` 通过 `modelOutputInterpreter` 处理

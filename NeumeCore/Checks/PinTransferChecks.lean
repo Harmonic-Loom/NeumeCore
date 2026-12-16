@@ -1,5 +1,6 @@
 import NeumeCore.SVS.PinTransferLaws
 import NeumeCore.Generic.DependencyGraphLaws
+import NeumeCore.Checks.Support
 
 set_option autoImplicit false
 
@@ -7,9 +8,8 @@ namespace NeumeCore.PinTransferChecks
 
 open PinTransfer PinLifecycle
 
-private def check (name : String) (passed : Bool) : IO Unit := do
-  unless passed do throw (IO.userError name)
-  IO.println s!"✓ {name}"
+private def check (name : String) (passed : Bool) : IO Unit :=
+  NeumeCore.CheckSupport.checkBool name passed
 
 private def requireOk {Failure Value : Type} [Repr Failure] : Except Failure Value → IO Value
   | .ok value => pure value
@@ -59,6 +59,9 @@ private def regenerate (run : Generation) (pin : Slice) (node : Fin run.graph.si
     | .intervention _ => 0
     | .output _ _ _ => parents.sum) node
   { pin with points := pin.points.map fun (offset, value) => (offset, value + shift) }
+
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
 
 def run : IO Unit := do
   let base : SvsWorkspace := Workspace.empty "project" () {}
@@ -353,6 +356,6 @@ def run : IO Unit := do
   check "PT37 duration merge retains destination only within tolerance"
     (mergedTrack.patches == [original, retained] &&
       failed (transplant signature taggedDuration { move with mode := .merge 0 } same) (.conflict 0))
-  IO.println "All 37 NeumeCore PinTransfer checks passed."
+  IO.println s!"All {← NeumeCore.CheckSupport.suiteCount} NeumeCore PinTransfer checks passed."
 
 end NeumeCore.PinTransferChecks

@@ -89,6 +89,9 @@ private def errOf {α : Type} : Except GestureFailure α → Option GestureFailu
 private def undoInGesture (h : SvsHistory) : Except GestureFailure SvsHistory :=
   (History.undo undoExec h).mapError GestureFailure.history
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   let n1 := mkNote "n1" 0 480 "la"
   let leadWs := mkWorkspace [("lead", [n1])]
@@ -246,6 +249,6 @@ def run : IO Unit := do
     (match resDrag with | .ok x => some x | .error _ => none)
     (some (1, true))
 
-  IO.println "All 15 NeumeCore Gestures checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore Gestures checks passed."
 
 end NeumeCore.GesturesChecks

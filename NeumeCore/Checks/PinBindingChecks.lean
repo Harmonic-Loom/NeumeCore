@@ -1,5 +1,6 @@
 import NeumeCore.Generic.PinBindingLaws
 import NeumeCore.SVS.PinTransfer
+import NeumeCore.Checks.Support
 
 set_option autoImplicit false
 
@@ -8,9 +9,8 @@ namespace NeumeCore.PinBindingChecks
 open Generic.PinBinding
 open PinLifecycle
 
-private def check (name : String) (passed : Bool) : IO Unit := do
-  unless passed do throw (IO.userError name)
-  IO.println s!"✓ {name}"
+private def check (name : String) (passed : Bool) : IO Unit :=
+  NeumeCore.CheckSupport.checkBool name passed
 
 structure Score where
   note : PinNote
@@ -58,6 +58,9 @@ def content : Adapter Unit Unit (Nat × Nat) (List Nat) Frames Frames Nat where
   applicable current _ _ span :=
     if span.1 < span.2 ∧ span.2 ≤ current.1.length then .ok () else .error current.1.length
   artifactKey current _ _ := (current.2.flatMap (neighborhood current.1), current.2)
+
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
 
 def run : IO Unit := do
   let original : Score := ⟨⟨"note", 0, 480, 60, none, none, false⟩, 1/2⟩

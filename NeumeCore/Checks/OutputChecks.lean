@@ -65,6 +65,9 @@ private def pitchPacket : OutputPacket :=
     frameOffset := 10
     available := true }
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 def run : IO Unit := do
   -- D05a: 缺失音符返回 outputRegionUnavailable
   check "D05a project missing note returns outputRegionUnavailable"
@@ -404,6 +407,6 @@ def run : IO Unit := do
   check "D05ah restored negative tolerance fails capture validation" (invalid (pitchProjN1.base, -1)) true
   check "D05ai malformed reference extent fails before digest comparison"
     (invalid ({ pitchProjN1.base with endFrame := pitchProjN1.base.endFrame + 1 }, 0)) true
-  IO.println "All 36 NeumeCore Output checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore Output checks passed."
 
 end NeumeCore.OutputChecks

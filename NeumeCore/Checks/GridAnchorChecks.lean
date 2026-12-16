@@ -10,9 +10,8 @@ namespace NeumeCore.Instances.GridAnchorChecks
 open NeumeCore.CheckSupport
 open NeumeCore.Instances.GridAnchor
 
-private def check (name : String) (passed : Bool) : IO Unit := do
-  unless passed do throw (IO.userError name)
-  IO.println s!"✓ {name}"
+private def check (name : String) (passed : Bool) : IO Unit :=
+  NeumeCore.CheckSupport.checkBool name passed
 
 private def same {α : Type} [DecidableEq α] (left right : α) : Bool :=
   decide (left = right)
@@ -84,6 +83,9 @@ private def stateContext (state : GridState) : GridContext := withIdentity state
 
 private def stateEvaluation (state : GridState) : Option GridOutcome :=
   state.anchor.map fun description => GridAnchor.evaluate description (stateContext state)
+
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
 
 def run : IO Unit := do
   let some captured := GridAnchor.capture smallGrid smallSelection 1 0

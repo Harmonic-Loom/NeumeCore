@@ -12,9 +12,8 @@ open NeumeCore.PinBindingChecks
 open NeumeCore.CheckSupport
 open NeumeCore.PinLifecycle
 
-private def check (name : String) (passed : Bool) : IO Unit := do
-  unless passed do throw (IO.userError name)
-  IO.println s!"✓ {name}"
+private def check (name : String) (passed : Bool) : IO Unit :=
+  NeumeCore.CheckSupport.checkBool name passed
 
 private def same {α : Type} [DecidableEq α] (left right : α) : Bool :=
   decide (left = right)
@@ -72,6 +71,9 @@ private def archiveExec (state : ArchiveState) :
         citations := reference :: state.citations
         operations := .cite reference :: state.operations },
         .cite reference)
+
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
 
 def run : IO Unit := do
   -- 5A：直接求值与经同一个 bind 入口求值得到同样的完整证据。

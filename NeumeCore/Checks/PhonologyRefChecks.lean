@@ -50,61 +50,80 @@ private def shortenedC : NotePhonemes String
   | "c" => some []
   | noteId => oracle noteId
 
-private def units := unitsFromGroups (deriveGroups notes)
-private def deletedUnits := unitsFromGroups (deriveGroups deletedNotes)
-private def movedUnits := unitsFromGroups (deriveGroups movedNotes)
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := ["oracle", "missingD", "shortenedC"]
 
 def run : IO Unit := do
+  -- 派生表在 run 内以 step 记录，保证每次内核调用都进入 conformance vector。
+  let groups ← step "NeumeCore.deriveGroups" notes deriveGroups
+  let units ← step "NeumeCore.unitsFromGroups" groups unitsFromGroups
+  let deletedGroups ← step "NeumeCore.deriveGroups" deletedNotes deriveGroups
+  let deletedUnits ← step "NeumeCore.unitsFromGroups" deletedGroups unitsFromGroups
+  let movedGroups ← step "NeumeCore.deriveGroups" movedNotes deriveGroups
+  let movedUnits ← step "NeumeCore.unitsFromGroups" movedGroups unitsFromGroups
+
   check "D03a units collect members in member-index order" units
     [("a", ["a", "b", "c"]), ("d", ["d"])]
 
-  check "D03b segmentOf projects unit/member/index"
-    (segmentOf (member "c" "a" 2 true) 0) (ref "a" 2 0)
+  vec "D03b segmentOf projects unit/member/index" "NeumeCore.segmentOf"
+    (member "c" "a" 2 true, 0) (fun (membership, index) => segmentOf membership index)
+    (ref "a" 2 0)
 
-  check "D03c resolve a head phoneme" (resolve (ref "a" 0 0) units oracle) (.ok "l")
-  check "D03d resolve a continuation phoneme" (resolve (ref "a" 2 0) units oracle) (.ok "a")
-  check "D03e resolve an independent unit" (resolve (ref "d" 0 1) units oracle) (.ok "i")
+  vec "D03c resolve a head phoneme" "NeumeCore.resolve" (ref "a" 0 0, units)
+    (fun (r, u) => resolve r u oracle) (.ok "l")
+  vec "D03d resolve a continuation phoneme" "NeumeCore.resolve" (ref "a" 2 0, units)
+    (fun (r, u) => resolve r u oracle) (.ok "a")
+  vec "D03e resolve an independent unit" "NeumeCore.resolve" (ref "d" 0 1, units)
+    (fun (r, u) => resolve r u oracle) (.ok "i")
 
-  check "D03f unknown unit is a tagged failure"
-    (resolve (ref "zzz" 0 0) units oracle) (.error (ref "zzz" 0 0))
-  check "D03g member overflow is a tagged failure"
-    (resolve (ref "a" 3 0) units oracle) (.error (ref "a" 3 0))
-  check "D03h missing note phonemes are a tagged failure"
-    (resolve (ref "d" 0 0) units missingD) (.error (ref "d" 0 0))
-  check "D03i phoneme index overflow is a tagged failure"
-    (resolve (ref "a" 1 1) units oracle) (.error (ref "a" 1 1))
+  vec "D03f unknown unit is a tagged failure" "NeumeCore.resolve" (ref "zzz" 0 0, units)
+    (fun (r, u) => resolve r u oracle) (.error (ref "zzz" 0 0))
+  vec "D03g member overflow is a tagged failure" "NeumeCore.resolve" (ref "a" 3 0, units)
+    (fun (r, u) => resolve r u oracle) (.error (ref "a" 3 0))
+  vec "D03h missing note phonemes are a tagged failure" "NeumeCore.resolve"
+    (ref "d" 0 0, units) (fun (r, u) => resolve r u missingD) (.error (ref "d" 0 0))
+  vec "D03i phoneme index overflow is a tagged failure" "NeumeCore.resolve"
+    (ref "a" 1 1, units) (fun (r, u) => resolve r u oracle) (.error (ref "a" 1 1))
 
-  let deletedMemberships := deriveGroups deletedNotes
+  let deletedMemberships ← step "NeumeCore.deriveGroups" deletedNotes deriveGroups
   let oldRef := ref "a" 2 0
-  let deletedRedirect := redirect "c" deletedMemberships oldRef
-  let deletedResolution :=
+  let deletedRedirect ← step "NeumeCore.redirect" ("c", deletedMemberships, oldRef)
+    (fun (anchor, memberships, r) => redirect anchor memberships r)
+  let deletedResolution ←
     match deletedRedirect with
-    | some newRef => resolve newRef deletedUnits oracle
-    | none => .error oldRef
+    | some newRef =>
+        step "NeumeCore.resolve" (newRef, deletedUnits) (fun (r, u) => resolve r u oracle)
+    | none => pure (.error oldRef)
+  let oldResolution ← step "NeumeCore.resolve" (oldRef, deletedUnits)
+    (fun (r, u) => resolve r u oracle)
   check "D03j deleting a head invalidates old ref and redirect preserves target"
-    (resolve oldRef deletedUnits oracle, deletedRedirect, deletedResolution)
+    (oldResolution, deletedRedirect, deletedResolution)
     (.error oldRef, some (ref "b" 1 0), .ok "a")
 
-  let movedMemberships := deriveGroups movedNotes
-  let movedRedirect := redirect "c" movedMemberships oldRef
-  let movedResolution :=
+  let movedMemberships ← step "NeumeCore.deriveGroups" movedNotes deriveGroups
+  let movedRedirect ← step "NeumeCore.redirect" ("c", movedMemberships, oldRef)
+    (fun (anchor, memberships, r) => redirect anchor memberships r)
+  let movedResolution ←
     match movedRedirect with
-    | some newRef => resolve newRef movedUnits oracle
-    | none => .error oldRef
+    | some newRef =>
+        step "NeumeCore.resolve" (newRef, movedUnits) (fun (r, u) => resolve r u oracle)
+    | none => pure (.error oldRef)
   check "D03k gap promotion redirects unit/member and preserves index"
     (movedRedirect, movedResolution) (some (ref "c" 0 0), .ok "a")
 
-  check "D03l missing redirect anchor returns none"
-    (redirect "missing" deletedMemberships oldRef) none
+  vec "D03l missing redirect anchor returns none" "NeumeCore.redirect"
+    ("missing", deletedMemberships, oldRef)
+    (fun (anchor, memberships, r) => redirect anchor memberships r) none
 
-  let shortenedResolution :=
+  let shortenedResolution ←
     match deletedRedirect with
-    | some newRef => resolve newRef deletedUnits shortenedC
-    | none => .error oldRef
+    | some newRef =>
+        step "NeumeCore.resolve" (newRef, deletedUnits) (fun (r, u) => resolve r u shortenedC)
+    | none => pure (.error oldRef)
   check "D03m shortened phonemes fail after redirect instead of guessing"
     (deletedRedirect, shortenedResolution)
     (some (ref "b" 1 0), .error (ref "b" 1 0))
 
-  IO.println "All 13 NeumeCore PhonologyRef checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore PhonologyRef checks passed."
 
 end NeumeCore.PhonologyRefChecks

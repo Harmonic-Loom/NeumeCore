@@ -89,6 +89,9 @@ private def mustSpace (label : String) (result : Except (SpaceError TestId) (Spa
   | .error error =>
       throw (IO.Error.userError s!"fixture {label} failed\nspace error: {repr error}")
 
+/-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
+def fixtures : List String := []
+
 /-- 新 Op/Space/Anchor/Transport 的可执行场景矩阵；任何 fixture 或检查失败都会立即终止。 -/
 def run : IO Unit := do
   let ab ← mustSpace "ab" (Space.new ["a", "b"])
@@ -408,6 +411,6 @@ def run : IO Unit := do
   check "TM16 fold fromVersion skips older entries"
     (Transport.foldWarp .ticks twoEntries 1 pairProvider) (.ok warpB)
 
-  IO.println "All 95 NeumeCore temporal checks passed."
+  IO.println s!"All {← suiteCount} NeumeCore temporal checks passed."
 
 end NeumeCore.TemporalChecks
