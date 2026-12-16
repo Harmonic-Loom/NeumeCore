@@ -107,7 +107,12 @@ private def pass (name : String) : IO Unit := do
   unless (← quietMode.get) do
     IO.println s!"✓ {name}"
 
-/-- 结束一条向量：吸收待定的 `step`，登记并计数。 -/
+/-- 每次断言计一次数；计数与实际是否开启导出无关。 -/
+private def countCheck : IO Unit := do
+  suiteChecks.modify (· + 1)
+  totalChecks.modify (· + 1)
+
+/-- 结束一条向量：吸收待定的 `step` 并登记。 -/
 private def flush (name : String) (op : Option (String × Json)) (expect : Json) : IO Unit := do
   let (base, desc) := splitName name
   let used := (← usedIds.get)
@@ -130,8 +135,6 @@ private def flush (name : String) (op : Option (String × Json)) (expect : Json)
       steps := steps
       expect := expect }
   recorded.modify (·.push v)
-  suiteChecks.modify (· + 1)
-  totalChecks.modify (· + 1)
 
 /-- 记录一次内核调用：`args` 是纯数据，`f args` 是实际执行的调用。 -/
 def step {α β : Type} [Repr α] [Repr β] (op : String) (args : α) (f : α → β) : IO β := do
@@ -146,6 +149,7 @@ def step {α β : Type} [Repr α] [Repr β] (op : String) (args : α) (f : α �
 def check {α : Type} [Repr α] [DecidableEq α] (name : String) (actual expected : α) : IO Unit := do
   if (← recording.get) then
     flush name none (← encode name expected)
+  countCheck
   if actual = expected then
     pass name
   else
@@ -158,6 +162,7 @@ def vec {α β : Type} [Repr α] [Repr β] [DecidableEq β]
   if (← recording.get) then
     let argsJson ← encode s!"{op} args" args
     flush name (some (op, argsJson)) (← encode name expected)
+  countCheck
   if actual = expected then
     pass name
   else
@@ -167,6 +172,7 @@ def vec {α β : Type} [Repr α] [Repr β] [DecidableEq β]
 def checkBool (name : String) (passed : Bool) : IO Unit := do
   if (← recording.get) then
     flush name none (.bool true)
+  countCheck
   if passed then
     pass name
   else
