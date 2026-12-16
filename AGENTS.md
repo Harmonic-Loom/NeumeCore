@@ -60,6 +60,10 @@ L4–L6 在 `NeumeCore/SVS/`；定义与证明同目录，模块检查集中在 
 适配实例与兼容性证明见 `NeumeCore/Instances/`。声明命名空间不变，子模块 import 使用新目录路径；
 顶层 `import NeumeCore` 不变。
 
+跨语言移植的推荐顺序、逐层 suite 关卡、容器替换表与 fixture 约定见
+[docs/PORTING.md](docs/PORTING.md)；内核交给宿主的回调契约（digest、minter、provider、
+probe、缓存、`Realizes` 等，HC-01…HC-13）见 [docs/HOST_CONTRACTS.md](docs/HOST_CONTRACTS.md)。
+
 ## 3. 硬不变量（移植时必须逐条通过，不允许"工程上更简单"而放弃）
 
 ### H1 精确坐标，绝不漂移

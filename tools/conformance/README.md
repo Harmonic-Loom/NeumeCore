@@ -114,3 +114,4 @@ fixture 名字是否都已登记；没登记就报 `missing fixture(s)`，不会
 | --- | --- |
 | `replay.py` | 驱动器本体：加载校验、归一化比较、回放、报告、CLI |
 | `test_replay.py` | 驱动器自测（21 个 unittest） |
+| `test_docs.py` | 文档守卫：`HOST_CONTRACTS` 的 HC 编号连续、`PORTING` 的 suite 表与 `vectors.json` 一致、文档内相对链接存在 |

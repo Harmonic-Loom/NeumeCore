@@ -11,6 +11,8 @@
 | 第一次来，想 3 分钟看懂 | 本文件 |
 | **AI 编码助手**，要移植或扩展 | [AGENTS.md](AGENTS.md)（阅读拓扑 / 硬不变量 / 移植工作流） |
 | 想知道分层依赖与"改哪里" | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| 要移植到另一种语言 | [docs/PORTING.md](docs/PORTING.md)（顺序 / 验收关卡 / 容器替换 / fixture） |
+| 要接宿主回调（digest、provider、probe、缓存…） | [docs/HOST_CONTRACTS.md](docs/HOST_CONTRACTS.md)（HC-01…HC-13） |
 | 查术语（patch / pin / melisma / repatch…） | [docs/GLOSSARY.md](docs/GLOSSARY.md) |
 | 想知道哪些规则值得保留、曲线究竟跟什么走 | [语义资产盘点与形状锚定](docs/SEMANTIC_AUDIT.md)（评审） |
 | 了解创作历史与 Pin 提交接口变更 | [ADR-001：保存创作操作](docs/ADR-001-EDITING.md) |
