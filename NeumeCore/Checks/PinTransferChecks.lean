@@ -452,7 +452,6 @@ def run : IO Unit := do
   check "PT55 missing evidence cannot be skipped to infer a change" (fo55 == .unavailable)
   let changed := regenerate (generation 1) reference 4
   let fragment : Fragment := { track := "lead", notes := ["a"] }
-  let runGraph := generation 1
   let compareNamesFn := fun (workspace : SvsWorkspace) =>
     (Workspace.fetchTrack workspace "lead").toOption.bind (·.name)
   let names ← requireOk (← step "NeumeCore.PinTransfer.compareOperation"
