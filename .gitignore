@@ -4,3 +4,6 @@
 *.ilean
 .DS_Store
 /paper/*.pdf
+
+__pycache__/
+*.pyc
