@@ -22,7 +22,7 @@ conformance vector 记录器：把检查套件里的内核调用与断言记录�
 | --- | --- |
 | `op` | 单次内核调用：`{op, args, expect}` |
 | `trace` | 状态演化脚本：`{steps: [{op, args, result}], expect}` |
-| `assert` | 只有期望值：`{expect}`，场景见对应 `*Checks.lean` |
+| `assert` | 兜底级别，只有期望值：`{expect}`，场景见对应 `*Checks.lean`；当前套件导出为 0 条 |
 
 同一套件内的向量按执行顺序排列，`trace` 的状态跨向量延续。
 -/

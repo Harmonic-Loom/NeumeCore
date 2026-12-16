@@ -132,8 +132,12 @@ def run : IO Unit := do
   check "D02o suffix cannot rewrite the owned prefix"
     (longSuffix.take 1) (shortSuffix.take 1)
 
+  let replayA ← step "NeumeCore.Replay.cachedRender" keyA
+    (fun key => cachedRender demoRender demoCache key)
+  let replayA' ← step "NeumeCore.Replay.cachedRender" keyA
+    (fun key => cachedRender demoRender demoCache key)
   check "D02p same explicit key replays exactly"
-    (demoRender keyA, demoRender keyA) (123, 123)
+    (replayA, replayA') (123, 123)
 
   vec "D02q cache miss computes fresh" "NeumeCore.Replay.cachedRender" keyB
     (fun key => cachedRender demoRender demoCache key) 223
@@ -145,8 +149,13 @@ def run : IO Unit := do
   vec "D02s mixed hit/miss batch equals all-fresh" "NeumeCore.Replay.cachedRenderAll"
     [keyA, keyB] (fun keys => cachedRenderAll demoRender demoCache keys) [123, 223]
 
+  let missedB ← step "NeumeCore.Replay.cachedRender" keyB
+    (fun key => cachedRender demoRender demoCache key)
+  let shiftedKey : RenderKey (Nat × Nat) Nat := { keyA with inputs := (99, 99) }
+  let missedShifted ← step "NeumeCore.Replay.cachedRender" shiftedKey
+    (fun key => cachedRender demoRender demoCache key)
   check "D02t unaffected window keeps its artifact"
-    (demoRender keyB, demoRender { keyA with inputs := (99, 99) }) (223, 10893)
+    (missedB, missedShifted) (223, 10893)
 
   IO.println s!"All {← suiteCount} NeumeCore Windowing checks passed."
 

@@ -222,6 +222,8 @@ def run : IO Unit := do
   | .passed _ _ => throw (IO.Error.userError "R04 expected failed verdict")
   | .failed entries =>
       check "R04 aggregates all 5 failures without short-circuit" entries.length 5
+      let _ ← step "NeumeCore.Resolve.runCheck" ws4
+        (fun ws => runCheck digestFn ws baseChannels)
       check "R04 entry kinds in deterministic stage order"
         (entries.map (fun (e : CheckEntry TestPayload TestErr) => (e.patch.id, e.channel)))
         [ (some "p_stale", "lyric")
@@ -229,12 +231,18 @@ def run : IO Unit := do
         , (some "p_unk", "no_such_channel")
         , (some "p_proj", "broken")
         , (some "p_c2", "pitch") ]
+      let _ ← step "NeumeCore.Resolve.runCheck" ws4
+        (fun ws => runCheck digestFn ws baseChannels)
       check "R04 first entry is transport error"
         (entries.head?.map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
         (some (Generic.CheckEntryKind.transport (.transportError (.unknownRef "ghost"))))
+      let _ ← step "NeumeCore.Resolve.runCheck" ws4
+        (fun ws => runCheck digestFn ws baseChannels)
       check "R04 unknown channel recorded"
         ((entries[2]?).map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
         (some (Generic.CheckEntryKind.unknownChannel (ProjErr := TestErr)))
+      let _ ← step "NeumeCore.Resolve.runCheck" ws4
+        (fun ws => runCheck digestFn ws baseChannels)
       check "R04 projection failed recorded"
         ((entries[3]?).map (fun (e : CheckEntry TestPayload TestErr) => e.kind))
         (some (Generic.CheckEntryKind.projectionFailed "projection_boom"))
@@ -283,6 +291,8 @@ def run : IO Unit := do
   | .failed e => throw (IO.Error.userError s!"R07 unexpected fail: {repr e}")
   | .passed inter surv =>
       check "R07 survivors count" surv.length 2
+      let _ ← step "NeumeCore.Resolve.runCheck" ws7d
+        (fun ws => runCheck digestFn ws baseChannels)
       check "R07 survivors preserved" surv [mFan, mOver]
       vec "R07 later write overrides shared synth/lyric port" "NeumeCore.lookupAssoc"
         (inter, ({ node := "synth", port := "lyric" } : PortRef String String))
@@ -303,7 +313,7 @@ def run : IO Unit := do
   let ws8c ← insertNote ws8b "vocal" "n2" (some "n1") 480 960 "ru"
   let t8c ← unwrapOk "t8c"
     (← step "NeumeCore.Workspace.fetchTrack" (ws8c, "vocal") (fun (ws, tid) => ws.fetchTrack tid))
-  let tr8 ← step "NeumeCore.Resolve.transportAll" ws8c
+  let _ ← step "NeumeCore.Resolve.transportAll" ws8c
     (fun ws => transportAll (ProjErr := TestErr) ws)
   check "R08 write-time transport aligns patch version"
     (t8c.patches.map (fun (p : TestPatch) =>
@@ -312,8 +322,10 @@ def run : IO Unit := do
       | .relative r => r.atVersion
       | .metric m => m.atVersion))
     [t8c.space.version]
+  let tr8b ← step "NeumeCore.Resolve.transportAll" ws8c
+    (fun ws => transportAll (ProjErr := TestErr) ws)
   check "R08 check-time transport is zero-dead and idempotent"
-    tr8 (t8c.patches, [])
+    tr8b (t8c.patches, [])
   vec "R08 runCheck passes and binds per-note pitch port" "NeumeCore.Resolve.runCheck" ws8c
     (fun ws => runCheck digestFn ws baseChannels)
     (.passed [({ node := "n1", port := "pitch" }, "midi:60")] t8c.patches)

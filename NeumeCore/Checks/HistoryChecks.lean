@@ -66,7 +66,10 @@ private def redoOk (h : History ToyState ToyCmd) : IO (History ToyState ToyCmd) 
 private def checkReplayBound (label : String) (h : History ToyState ToyCmd) : IO Bool := do
   for offset in List.range (h.seq + 1 - h.rootSeq) do
     let k := h.rootSeq + offset
-    match History.replayStepsAt h.nodes k with
+    let d? ← step "NeumeCore.History.replayStepsAt"
+      ((h.nodes, k) : NodeMap ToyState ToyCmd × NodeId)
+      (fun (nodes, k) => History.replayStepsAt nodes k)
+    match d? with
     | some d =>
         if d ≥ h.checkpointInterval then
           throw (IO.Error.userError
@@ -218,7 +221,8 @@ def run : IO Unit := do
   hb ← pushItem hb "n7"
   vec "H04a branch tip cannot redo" "NeumeCore.History.redo" hb
     (fun h => History.redo toyExec h) (.error .nothingToRedo)
-  check "H04b branch tip state" hb.present ["n1", "n2", "n3", "n6", "n7"]
+  let hbTip ← step "NeumeCore.History.current" hb History.current
+  check "H04b branch tip state" hbTip.1 ["n1", "n2", "n3", "n6", "n7"]
   let (hbRoot, trace) ← unwrapOk "full undoSweep"
     (← step "NeumeCore.History.undoSweep"
       ((hb, hb.seq - hb.rootSeq) : History ToyState ToyCmd × Nat)
@@ -233,7 +237,8 @@ def run : IO Unit := do
       (1, ["n1"]),
       (0, []) ]
   check "H04c g- sweep teleports across fork in exact seq order" trace expectedTrace
-  check "H04d g- sweep visits nodes.length states" trace.length hb.nodes.length
+  let hbSnap ← step "NeumeCore.History.toSnapshot" hb History.toSnapshot
+  check "H04d g- sweep visits nodes.length states" trace.length hbSnap.nodes.length
   vec "H04e g- sweep stops at root" "NeumeCore.History.undo" hbRoot
     (fun h => History.undo toyExec h) (.error .nothingToUndo)
 
@@ -254,6 +259,7 @@ def run : IO Unit := do
     match node2 with
     | some n => n.checkpoint.isSome
     | none => false
+  check "H05a fork point receives checkpoint" node2HasCp true
   let node4 ← step "NeumeCore.History.lookupNode"
     ((hf.nodes, 4) : NodeMap ToyState ToyCmd × NodeId)
     (fun (nodes, k) => History.lookupNode nodes k)
@@ -261,7 +267,6 @@ def run : IO Unit := do
     match node4 with
     | some n => n.checkpoint.isSome
     | none => false
-  check "H05a fork point receives checkpoint" node2HasCp true
   check "H05b periodic node receives checkpoint" node4HasCp true
   checkBool "H05c replayStepsAt strictly < checkpointInterval for all live nodes"
     (← checkReplayBound "H05c" hf)
@@ -296,7 +301,8 @@ def run : IO Unit := do
   for i in List.range 12 do
     hs ← pushItem hs s!"s{i + 1}"
   check "H07a linear squash seq and rootSeq" (hs.seq, hs.rootSeq) (12, 8)
-  check "H07b linear squash present length" hs.present.length 12
+  let hsCurrent ← step "NeumeCore.History.current" hs History.current
+  check "H07b linear squash present length" hsCurrent.1.length 12
   vec "H07c dropped node 0 returns unknownNode" "NeumeCore.History.stateAt"
     ((hs, 0) : History ToyState ToyCmd × NodeId)
     (fun (h, k) => History.stateAt toyExec h k) (.error (.unknownNode 0))

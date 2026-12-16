@@ -26,7 +26,7 @@ lake exe neume_core   # All 675 NeumeCore checks passed
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
 - **工具链锁定**：`lean-toolchain` 固定 `leanprover/lean4:v4.36.0`，Elan 会自动解析。
 - **纯度**：无 `sorry` / `admit` / 自定义 `axiom`，全部定理只依赖 `propext`、`Classical.choice`、`Quot.sound`。
-- **conformance vector**：`lake exe neume_core --emit-vectors <path>` 导出 JSON 向量（`op` / `trace` / `assert` 三级），供跨语言实现回放；格式见 [README](README.md#conformance-vector-导出)。
+- **conformance vector**：`lake exe neume_core --emit-vectors <path>` 导出 JSON 向量（`op` / `trace` 两级，`assert` 仅为兜底级、当前导出 0 条），供跨语言实现回放；格式见 [README](README.md#conformance-vector-导出)。
 
 这两条命令是唯一的验收口径。如果你改完代码跑不绿这两条，改动就是不成立的。
 
@@ -140,7 +140,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 
 ## 6. 移植工作流（推荐顺序）
 
-1. **先跑通验收**：`lake exe neume_core --emit-vectors vectors.json`，用向量驱动目标语言的测试（`op` 级直接回放，`trace` 级按顺序重放，`assert` 级照 `*Checks.lean` 复现场景）。不要先写实现再补测试。
+1. **先跑通验收**：`lake exe neume_core --emit-vectors vectors.json`，用向量驱动目标语言的测试（`op` 级直接回放，`trace` 级按顺序重放；当前导出没有 `assert` 级）。不要先写实现再补测试。
 2. **按层推进**：L0 → L1 → … → L6。每层跑完该层对应的 `*Checks` 再进下一层。
 3. **定义照抄，证明跳过**：`*Laws.lean` 是"这条规则为什么不能被删"的说明，移植时读它，但不移植它。
 4. **遇到定理看不懂**：去看对应的 `*Checks` 算例，算例比证明好读，且同样是权威的。

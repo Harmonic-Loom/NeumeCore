@@ -64,6 +64,7 @@ structure CacheState (Key Value Issue : Type) where
   storeId : String := "default"
   metaStore : KVStore (StepKey Key) (MetaEntry Key Issue) := {}
   blobs : KVStore Key Value := {}
+  deriving Repr, DecidableEq
 
 inductive CacheError (Key : Type) where
   | missingBlob (ref : BlobRef Key)
