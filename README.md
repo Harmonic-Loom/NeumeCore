@@ -106,7 +106,8 @@ lake exe neume_core --emit-vectors vectors.json
 | `trace` | `{steps: [{op, args, result}], expect}`：状态演化脚本 | 按顺序重放（状态跨向量延续），逐步比较 `result`，最后比较 `expect` |
 | `assert` | `{expect}`：只有期望值 | 场景需照对应 `*Checks.lean` 复现；这类向量是回归基线 |
 
-- `op` 是内核声明的全限定名；`args` 只含纯数据。宿主回调（digest、probe、exec、minter、provider 等）不在 `args` 里，而是按名字登记在套件的 `fixtures` 中，定义见对应 `*Checks.lean`。
+- `op` 是内核声明的全限定名；`args` 只含纯数据。宿主回调（digest、probe、exec、minter、provider 等）不在 `args` 里，而是按名字登记在套件的 `fixtures` 中，定义见对应 `*Checks.lean`。同一套件里有多个同类回调时（Temporal 的多个 provider、PinTransfer 的 digest/probe/reader、Workspace 的 minter 等），`args` 会带上一个字符串选择器，回放时按它选用对应 fixture。
+- 尚未完全平铺的 `assert` 是只对已记录结果做纯投影的断言（不涉及新的内核调用），或尚未改造的套件；`lake exe neume_core --emit-vectors` 的末行会打印各级别条数。
 - 值的编码：`Nat` / `Int` → number，`String` → string，`none` / `some x` → `null` / `x`，`Except.ok` / `Except.error` → `{"ok": …}` / `{"error": …}`，`List` / `Prod` → array（`Prod` 按 Lean 的右结合解释：`[a, b, c]` = `(a, (b, c))`），structure → object，其它构造子 → `{"$tag": 名称, "$args": [...]}`，非整数 `Coord` → `{"num": n, "den": d}`。`$` 前缀的键为保留字。
 - 编码由 `Repr` 文本解析得到，只依赖 `lean-toolchain` 锁定的版本；解析失败会让导出直接失败，不会写出残缺向量。
 - 套件内重名的 id（如 Resolve 的 `R04`）在导出时自动追加 `b`、`c`……，保证 `(suite, id)` 唯一。

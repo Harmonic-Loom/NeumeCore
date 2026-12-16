@@ -3,6 +3,7 @@ import NeumeCore.Generic.DependencyGraphLaws
 import NeumeCore.Checks.Support
 
 set_option autoImplicit false
+-- 71 条长场景集中在同一个 `run` 里：LCNF 化简与个别 `isDefEq` 需要高于默认的递归深度/心跳预算。
 set_option maxRecDepth 4000
 set_option maxHeartbeats 1000000
 

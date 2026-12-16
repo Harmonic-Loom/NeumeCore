@@ -76,6 +76,7 @@ structure Report (Position Support Failure Key : Type) where
   evidence : Evidence Position Support Failure
   cached : Key
   current : Key
+  deriving Repr, DecidableEq
 
 def explain (adapter : Adapter Target Payload Position Support Context Key Failure)
     (pin : Binding Target Payload Position Support) (cached : Key) (current : Context) :
@@ -100,6 +101,7 @@ inductive ScopeResult (Conflict : Type) where
 structure ScopeReport (Position Support Failure Conflict : Type) where
   evidence : List (Evidence Position Support Failure)
   result : ScopeResult Conflict
+  deriving Repr, DecidableEq
 
 variable {Conflict : Type}
 
