@@ -83,6 +83,30 @@ private def mkHistory (patches : List SvsPatch) (score : List PinNote := notes) 
 /-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）。 -/
 def fixtures : List String := ["testDigest", "npTwo", "npShort", "defaultPatchIdMinter", "replay"]
 
+private def emptySpace : Space ElemId :=
+  { ids := [], seen := [], version := 0, baseVersion := 0, log := [] }
+
+private def startOfName : String → SegmentRef → Option Coord
+  | "none" => fun _ => none
+  | "432" => fun _ => some 432
+  | "528" => fun _ => some 528
+  | "n1b528" => fun segment => if segment.unit == "n1b" then some 528 else none
+  | _ => fun _ => none
+
+private def projectIntentStep (warp : Warp) (ns : List PinNote) (noteId : ElemId)
+    (payload : PinPayload) (startSel : String) :
+    IO (Except ProjectionFailure (List FrameIntent)) :=
+  step "NeumeCore.PinLifecycle.projectIntent" (warp, ns, noteId, payload, startSel)
+    (fun (warp, ns, noteId, payload, startSel) =>
+      projectIntent warp ns npTwo (startOfName startSel) noteId payload)
+
+private def projectPatchStep (track : SvsTrack) (vb pd : Option String) (warp : Warp)
+    (startSel : String) (patchId : String) :
+    IO (Except ProjectionFailure (List FrameIntent)) :=
+  step "NeumeCore.PinLifecycle.projectPatch" (track, vb, pd, warp, startSel, patchId)
+    (fun (track, vb, pd, warp, startSel, patchId) =>
+      projectPatch testDigest track vb pd npTwo warp (startOfName startSel) patchId)
+
 def run : IO Unit := do
   -- PL01–PL02: describePayload 通道隔离
   let dp1 ← step "NeumeCore.PinLifecycle.describePayload"
@@ -252,19 +276,30 @@ def run : IO Unit := do
   -- PL17–PL19: adjudicate 与三阶段 checkedProbe
   let staleOutPatch : SvsPatch :=
     mkPatch "out1" "missing" .pitch "stale" (.modelOutputV1 .pitch (.pitch [(0, 60)]))
-  check "PL17 adjudicate skips modelOutputV1 patches"
-    (adjudicate testDigest "vocal" notes none none [staleOutPatch])
-    []
+  let adj17 ← step "NeumeCore.PinLifecycle.adjudicate"
+    ("vocal", notes, (none : Option String), (none : Option String), [staleOutPatch],
+      ({} : SvsExtras))
+    (fun (tid, ns, vb, pd, ps, ex) => adjudicate testDigest tid ns vb pd ps ex)
+  check "PL17 adjudicate skips modelOutputV1 patches" adj17 []
 
   -- 默认 space 无存活音符，ordinal 锚未对齐
   let deadPatch : SvsPatch :=
     mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, 60)])
+  let is17a ← step "NeumeCore.PinLifecycle.inspectSupport"
+    ("vocal", notes, (none : Option String), (none : Option String),
+      { deadPatch with anchorVersion := 99 })
+    (fun (tid, ns, vb, pd, p) => inspectSupport testDigest tid ns vb pd p)
   check "PL17a unknown structural version is not a digest mismatch"
-    (match inspectSupport testDigest "vocal" notes none none { deadPatch with anchorVersion := 99 } with
+    (match is17a with
      | .error (.anchorFailed (.unsupportedVersion key 99)) => key == scoreRegionAnchorKey
      | _ => false) true
+  let cp18 ← step "NeumeCore.PinLifecycle.checkedProbe"
+    ("vocal", notes, (none : Option String), (none : Option String), [deadPatch],
+      ({} : ProbeInput), emptySpace, ({} : SvsExtras))
+    (fun (tid, ns, vb, pd, ps, probe, space, ex) =>
+      checkedProbe testDigest tid ns vb pd ps probe space ex)
   check "PL18 checkedProbe static transport vetoes before lowering"
-    (checkedProbe testDigest "vocal" notes none none [deadPatch] {})
+    cp18
     (.failed [{ stage := .static, trackId := "vocal", patchId := some "dead1",
                 noteId := some "n1", channel := some .pitch, reason := .staticTransportFailed (.discarded "unaligned") }])
 
@@ -276,16 +311,23 @@ def run : IO Unit := do
     mkPatch "dur1" "n1b" .duration oldCoDigest driftedDurPayload
   let liveSpace : Space ElemId :=
     { ids := ["n1", "n1b"], seen := ["n1", "n1b"], version := 0, baseVersion := 0, log := [] }
+  let cp19 ← step "NeumeCore.PinLifecycle.checkedProbe"
+    ("vocal", brokenGroupNotes, (none : Option String), (some "ph/1"), [driftedDurPatch],
+      ({} : ProbeInput), liveSpace, ({} : SvsExtras))
+    (fun (tid, ns, vb, pd, ps, probe, space, ex) =>
+      checkedProbe testDigest tid ns vb pd ps probe space ex)
   check "PL19 checkedProbe aggregates both lowering pin error and probe identity conflict"
-    (checkedProbe testDigest "vocal" brokenGroupNotes none (some "ph/1") [driftedDurPatch] {}
-      liveSpace)
+    cp19
     (.failed
       [{ stage := .pin, trackId := "vocal", reason := .segmentRefMismatch "n1b" ⟨"n1", 1, 0⟩ },
        { stage := .probe, trackId := "vocal", patchId := some "dur1",
          noteId := some "n1b", channel := some .duration, reason := .baseChanged }])
 
+  let is29 ← step "NeumeCore.PinLifecycle.inspectSupport"
+    ("vocal", brokenGroupNotes, (none : Option String), (some "ph/1"), driftedDurPatch)
+    (fun (tid, ns, vb, pd, p) => inspectSupport testDigest tid ns vb pd p)
   check "PL29 probe exposes previous and current duration support"
-    (match inspectSupport testDigest "vocal" brokenGroupNotes none (some "ph/1") driftedDurPatch with
+    (match is29 with
      | .ok (.changed position expected observed) =>
        position == "n1b" && expected == oldCoDigest && observed != expected
      | _ => false) true
@@ -294,15 +336,22 @@ def run : IO Unit := do
   let badPitchPatch : SvsPatch :=
     mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, 60)])
   let hBad := mkHistory [badPitchPatch]
+  let rr20 ← step "NeumeCore.PinLifecycle.runRepatch"
+    (hBad, "vocal", (none : Option String), (none : Option String),
+      [("badp", "badp2")], (0 : NodeId))
+    (fun (h, tid, vb, pd, targets, pin) => runRepatch testDigest h tid vb pd npTwo targets pin)
   check "PL20 all-degraded repatch emits zero history edges"
-    (match runRepatch testDigest hBad "vocal" none none npTwo [("badp", "badp2")] 0 with
+    (match rr20 with
      | .ok (next, plan) => next == hBad && plan.discards.isEmpty && plan.attaches.isEmpty
      | .error _ => false) true
 
   let hMix := mkHistory [driftedDurPatch, badPitchPatch] brokenGroupNotes
+  let rr21 ← step "NeumeCore.PinLifecycle.runRepatch"
+    (hMix, "vocal", (none : Option String), (some "ph/1"),
+      [("dur1", "dur2"), ("badp", "badp2")], (0 : NodeId))
+    (fun (h, tid, vb, pd, targets, pin) => runRepatch testDigest h tid vb pd npTwo targets pin)
   let repatchRes := do
-    let (h1, planMix) ← runRepatch testDigest hMix "vocal" none (some "ph/1") npTwo
-      [("dur1", "dur2"), ("badp", "badp2")] 0
+    let (h1, planMix) ← rr21
     let h0 ← (History.undo (Command.executeReplay defaultPatchIdMinter) h1).mapError LifecycleError.commitFailed
     pure (h1.seq, planMix.results, h0.present == hMix.present)
   check "PL21 mixed repatch commits single edge, redirects duration, preserves degraded, undoes in 1 step"
@@ -316,8 +365,13 @@ def run : IO Unit := do
     mkPatch "lp1" "n1" .pitch "old" (.scorePitchV2 [(0, 60)])
   let hRep := mkHistory [initialPitchPatch]
   let v2NewPayload := PinPayload.scorePitchV2 [(0, 64)]
+  let rp22 ← step "NeumeCore.PinLifecycle.replacePin"
+    (hRep, "vocal", (none : Option String), (none : Option String), "lp1", "vp2",
+      v2NewPayload, some (0 : NodeId))
+    (fun (h, tid, vb, pd, pid, npid, pl, pin) =>
+      replacePin testDigest h tid vb pd npTwo pid npid pl pin)
   let repOutcome :=
-    match replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2" v2NewPayload (some 0) with
+    match rp22 with
     | .ok (h1, newId, schema) =>
         match History.undo (Command.executeReplay defaultPatchIdMinter) h1 with
         | .ok h0 => some (h1.seq, newId, schema, h0.present == hRep.present)
@@ -328,23 +382,43 @@ def run : IO Unit := do
     (some (1, "vp2", .scorePitchV2, true))
 
   let errOf := fun res => match res with | .error e => some e | .ok _ => none
+  let rp23a ← step "NeumeCore.PinLifecycle.replacePin"
+    (hRep, "vocal", (none : Option String), (none : Option String), "lp1", "vp2",
+      (.modelOutputV1 .pitch (.pitch [(0, 60)]) : PinPayload), some (0 : NodeId))
+    (fun (h, tid, vb, pd, pid, npid, pl, pin) =>
+      replacePin testDigest h tid vb pd npTwo pid npid pl pin)
+  let rp23b ← step "NeumeCore.PinLifecycle.replacePin"
+    (hRep, "vocal", (none : Option String), (none : Option String), "lp1", "vp2",
+      v2NewPayload, some (99 : NodeId))
+    (fun (h, tid, vb, pd, pid, npid, pl, pin) =>
+      replacePin testDigest h tid vb pd npTwo pid npid pl pin)
   check "PL23 replacePin rejects modelOutputV1 target and stalePin"
-    [errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
-        (.modelOutputV1 .pitch (.pitch [(0, 60)])) (some 0)),
-     errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "vp2"
-        v2NewPayload (some 99))]
+    [errOf rp23a, errOf rp23b]
     [some .outputExtractionRequired,
      some (.stalePin 99 0)]
 
   let foreignPatch := { initialPitchPatch with trackId := "other" }
+  let pr24 ← step "NeumeCore.PinLifecycle.planRepatch"
+    ("vocal", notes, (none : Option String), (none : Option String),
+      [(foreignPatch, "fresh")], ({} : SvsExtras))
+    (fun (tid, ns, vb, pd, targets, ex) => planRepatch testDigest tid ns vb pd npTwo targets ex)
   check "PL24 foreign preview cannot discard or attach on another track"
-    (planRepatch testDigest "vocal" notes none none npTwo [(foreignPatch, "fresh")])
+    pr24
     ⟨[], [], [⟨"lp1", .degraded (.wrongTrack "vocal" "other")⟩]⟩
+  let rp25 ← step "NeumeCore.PinLifecycle.replacePin"
+    (mkHistory [initialPitchPatch] [], "vocal", (none : Option String), (none : Option String),
+      "lp1", "fresh", v2NewPayload, (none : Option NodeId))
+    (fun (h, tid, vb, pd, pid, npid, pl, pin) =>
+      replacePin testDigest h tid vb pd npTwo pid npid pl pin)
   check "PL25 replacePin requires an actual workspace note"
-    (errOf (replacePin testDigest (mkHistory [initialPitchPatch] []) "vocal" none none npTwo
-      "lp1" "fresh" v2NewPayload)) (some (.unknownNote "n1"))
+    (errOf rp25) (some (.unknownNote "n1"))
+  let rp26 ← step "NeumeCore.PinLifecycle.replacePin"
+    (hRep, "vocal", (none : Option String), (none : Option String), "lp1", "lp1",
+      v2NewPayload, (none : Option NodeId))
+    (fun (h, tid, vb, pd, pid, npid, pl, pin) =>
+      replacePin testDigest h tid vb pd npTwo pid npid pl pin)
   check "PL26 reused ID is not a dead source"
-    (errOf (replacePin testDigest hRep "vocal" none none npTwo "lp1" "lp1" v2NewPayload))
+    (errOf rp26)
     (some (.commitFailed (.execFailed (.trackInvalid "vocal" (.duplicatePatchId "lp1")))))
   let replay := Command.executeReplay (V := PinNote) (Meta := Unit) (Extras := SvsExtras)
     (Payload := PinPayload) defaultPatchIdMinter
@@ -353,11 +427,16 @@ def run : IO Unit := do
     | throw (IO.userError "add track fixture")
   let .ok both := History.run replay added (.attachPatches [foreignPatch]) none none
     | throw (IO.userError "attach fixture")
-  let request := runRepatch testDigest both "vocal" none none npTwo [("lp1", "fresh")]
+  let rq27 ← step "NeumeCore.PinLifecycle.runRepatch"
+    (both, "vocal", (none : Option String), (none : Option String), [("lp1", "fresh")], (0 : NodeId))
+    (fun (h, tid, vb, pd, targets, pin) => runRepatch testDigest h tid vb pd npTwo targets pin)
   check "PL27 repatch rejects an earlier cursor"
-    (match request 0 with | .error reason => some reason | _ => none) (some (.stalePin 0 both.cursor))
+    (match rq27 with | .error reason => some reason | _ => none) (some (.stalePin 0 both.cursor))
+  let rq28 ← step "NeumeCore.PinLifecycle.runRepatch"
+    (both, "vocal", (none : Option String), (none : Option String), [("lp1", "fresh")], both.cursor)
+    (fun (h, tid, vb, pd, targets, pin) => runRepatch testDigest h tid vb pd npTwo targets pin)
   check "PL28 same ID on another track remains untouched"
-    (match request both.cursor with
+    (match rq28 with
      | .error _ => false
      | .ok (next, _) =>
        let other := Workspace.fetchTrack next.present "other"
@@ -369,29 +448,33 @@ def run : IO Unit := do
   let .ok slower := WarpProvider.tempoWarp [(0, 120000), (480, 60000)] 100 480 960
     | throw (IO.userError "tempo change")
   let relative := PinPayload.pitchOffsetV2 [(48, -2)]
-  let project := fun warp payload => projectIntent warp notes npTwo (fun _ => none) "n1b" payload
+  let pi30a ← projectIntentStep steady notes "n1b" relative "none"
+  let pi30b ← projectIntentStep slower notes "n1b" relative "none"
   check "PL30 local ticks shift to different exact frames without retuning"
-    ((project steady relative).toOption, (project slower relative).toOption)
+    (pi30a.toOption, pi30b.toOption)
     (some [.point .pitchOffset 55 (-2)], some [.point .pitchOffset 60 (-2)])
   let duration := PinPayload.phonemeDurationV2 [⟨⟨"n1", 0, 0⟩, 96⟩]
+  let pi31 ← projectIntentStep slower notes "n1" duration "432"
   check "PL31 duration across tempo boundary uses both endpoints"
-    (projectIntent slower notes npTwo (fun _ => some 432) "n1" duration).toOption
+    pi31.toOption
     (some [.duration ⟨"n1", 0, 0⟩ 45 15])
+  let pi32 ← projectIntentStep steady notes "n1" duration "none"
   check "PL32 missing start is not silently replaced by note onset"
-    (match projectIntent steady notes npTwo (fun _ => none) "n1" duration with
+    (match pi32 with
      | .error (.missingStart _) => true | _ => false) true
+  let pi33 ← projectIntentStep slower brokenGroupNotes "n1b" driftedDurPayload "n1b528"
   check "PL33 regrouped duration uses the redirected reference for alignment"
-    (projectIntent slower brokenGroupNotes npTwo (fun segment =>
-      if segment.unit == "n1b" then some 528 else none) "n1b" driftedDurPayload).toOption
+    pi33.toOption
     (some [.duration ⟨"n1b", 0, 0⟩ 60 20])
   let .ok live := Workspace.fetchTrack (mkWorkspace [] notes) "vocal" | throw (IO.userError "track")
   let mounted := EditPatch.mkSvs "dur" "vocal" "n1b" .duration oldCoDigest driftedDurPayload live.space.version
-  let render := fun dictionary => projectPatch testDigest { live with patches := [mounted] }
-    none (some dictionary) npTwo slower (fun _ => some 528) "dur"
-  let initial := (render "ph/1").toOption
-  let blocked := match render "ph/2" with | .error (.invalid .baseChanged) => true | _ => false
+  let pp34a ← projectPatchStep { live with patches := [mounted] } none (some "ph/1") slower "528" "dur"
+  let pp34b ← projectPatchStep { live with patches := [mounted] } none (some "ph/2") slower "528" "dur"
+  let pp34c ← projectPatchStep { live with patches := [mounted] } none (some "ph/1") slower "528" "dur"
+  let initial := pp34a.toOption
+  let blocked := match pp34b with | .error (.invalid .baseChanged) => true | _ => false
   check "PL34 restoring correspondence reprojects the same duration intent without rebinding"
-    (initial, blocked, (render "ph/1").toOption)
+    (initial, blocked, pp34c.toOption)
     (some [.duration ⟨"n1", 1, 0⟩ 60 20], true, initial)
   IO.println s!"All {← suiteCount} NeumeCore PinLifecycle checks passed."
 
