@@ -1,6 +1,6 @@
 # 语义资产盘点：我改的那段滑音还在吗？
 
-这是对现有 Lean 模块的评审，不是新的验收规则。以下区分现行行为、已观察到的缺口与候选设计。盘点按模块和关键调用路径进行，不声称逐条复核了所有证明。
+> **历史评审快照（非现行验收规则）**。本文记录当时对 Lean 模块的语义盘点与候选设计；此后仓库已陆续补齐 `OutputPin.feature` 逐帧容差/`frameWarp` 等距平移证明以及二维特征通道实例 `Instances/GridAnchor`，现行行为请以 [ARCHITECTURE.md](ARCHITECTURE.md)、[GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md) 与 [PIN_AUDIT.md](PIN_AUDIT.md) 为准。
 
 ## 1. 同一笔，三种意图
 

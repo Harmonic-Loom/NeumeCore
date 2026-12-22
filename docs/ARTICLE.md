@@ -50,7 +50,7 @@ Warp 足够小，却包含编辑器内核的典型困难：部分性、复合、
 
 另一处测试也反过来校正了书写测试的人：一组两段 Warp 的复合定义域是 `[1,2]`，像为 `[10,14]`，最初把内点 `3/2` 的像 `12` 误写成区间起点像，运行后即刻暴露。
 
-这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **675 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 48 + History 47 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 18 + PinLifecycle 33 + PinTransfer 71 + PinBinding 17 + Anchor 25 + GridAnchor 24 + Output 36 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照；未来需要跨语言自动差分时，可直接从同一套 Lean 入口导出 JSON conformance vectors。
+这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **675 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 48 + History 47 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 18 + PinLifecycle 33 + PinTransfer 71 + PinBinding 17 + Anchor 25 + GridAnchor 24 + Output 36 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照，并已支持通过 `lake exe neume_core --emit-vectors <path>` 导出 JSON conformance vectors 供跨语言回放。
 
 ## 6. Warp 代数律、求值与区间完备刻画
 
@@ -162,6 +162,6 @@ D4 把 pin 的持久化身份抽成 [Pin.lean](<../NeumeCore/SVS/Pin.lean>) 与 
 
 ## 18. 接下来往哪里走
 
-Neume D1–D5、轻量纯状态机与手势降级联动已全部闭合。下一阶段可在 [Main.lean](<../Main.lean>) 增加跨语言 JSON conformance vector 导出；并发与任务取消协议仍保持边界清晰，留给 TLA+ 单独建模。
+Neume D1–D5、轻量纯状态机、手势降级联动与跨语言 JSON conformance vector 导出（`--emit-vectors`）均已闭合；并发与任务取消协议仍保持边界清晰，留给 TLA+ 单独建模。
 
 最终目标始终如一：不是写一篇装饰公式的文章，而是沉淀一套能独立替换宿主语言的语义资产——Elixir 是当前原型，Lean 是可执行参考与机器证明基座，未来的跨语言生产实现则受同一组定理与场景矩阵的硬约束。
