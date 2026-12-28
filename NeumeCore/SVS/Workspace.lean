@@ -11,7 +11,7 @@ import NeumeCore.Editing.History
 - 音符存入 `Track.elementsById`（`V := PinNote`），永久 `usedIds` 复用 `Track.space.seen`；
 - Pin 统一为 `EditPatch PinPayload`，存入 `Track.patches` / `Track.deadPatches`，
   Patch ID 唯一性由 `Track.seenPatchIds` 保证；
-- 轨道附加数据 `SvsExtras` 记录未实现语义的 Patch ID；
+- 轨道附加数据 `SvsExtras` 记录未实现语义的 Patch ID 与生成图版本引用；
 - 历史统一为 `History SvsWorkspace SvsCommand`，复用 `Command.executeReplay` 与通用撤销契约。
 -/
 set_option autoImplicit false
@@ -89,9 +89,15 @@ end PinLifecycle
 
 open PinLifecycle
 
-/-- SVS 轨道附加数据：记录当前宿主尚未实现语义的 Patch ID。 -/
+/-- 工程内不可变的生成图版本引用，图内容由宿主管理。 -/
+structure GenerationGraphRef where
+  graphId : Nat
+  revision : Nat
+  deriving Repr, DecidableEq
+
 structure SvsExtras where
   unimplemented : List PatchId := []
+  generationGraph : Option GenerationGraphRef := none
   deriving Repr, DecidableEq
 
 /-- 统一的 SVS 工作区类型。 -/

@@ -51,3 +51,4 @@ import NeumeCore.Generic.ContentCacheLaws
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws
 import NeumeCore.Editing.OperationArchiveLaws
+import NeumeCore.SVS.GenerationGraph

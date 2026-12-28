@@ -12,6 +12,7 @@ import NeumeCore.Checks.PinLifecycleChecks
 import NeumeCore.Checks.PinTransferChecks
 import NeumeCore.Checks.PinBindingChecks
 import NeumeCore.Checks.AnchorChecks
+import NeumeCore.Checks.GenerationGraphChecks
 import NeumeCore.Checks.GridAnchorChecks
 import NeumeCore.Checks.OutputChecks
 import NeumeCore.Checks.WindowingChecks
@@ -210,6 +211,7 @@ def main (args : List String) : IO Unit := do
   suite "RuntimeSpec" NeumeCore.RuntimeSpecChecks.fixtures NeumeCore.RuntimeSpecChecks.run
   suite "Gestures" NeumeCore.GesturesChecks.fixtures NeumeCore.GesturesChecks.run
   suite "Generic" NeumeCore.GenericChecks.fixtures NeumeCore.GenericChecks.run
+  suite "GenerationGraph" ["defaultPatchIdMinter"] NeumeCore.GenerationGraphChecks.run
   IO.println s!"All {← NeumeCore.Conformance.totalCount} NeumeCore checks passed."
   match emit with
   | some path =>
