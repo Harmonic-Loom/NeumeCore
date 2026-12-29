@@ -23,6 +23,8 @@ import NeumeCore.Editing.Resolve
 import NeumeCore.Editing.ResolveLaws
 import NeumeCore.SVS.Syllable
 import NeumeCore.SVS.SyllableLaws
+import NeumeCore.SVS.Pitch
+import NeumeCore.SVS.PitchLaws
 import NeumeCore.SVS.PhonologyRef
 import NeumeCore.SVS.PhonologyRefLaws
 import NeumeCore.SVS.Pin

@@ -26,7 +26,7 @@ private def score : ScoreAdapter.State :=
       { id := "note"
         startTick := 0
         endTick := 480
-        pitch := 60
+        pitch := .midi 60
         lyric := some "la"
         explicitPhonemes := none
         melismaFlag := false } }
@@ -353,7 +353,7 @@ def run : IO Unit := do
     { score with note :=
       { score.note with
         lyric := some "lu"
-        pitch := 72
+        pitch := .midi 72
         startTick := 960
         endTick := 1440 } }
   let ga02 ← scoreCheckStep scoreEdited bound
@@ -498,7 +498,7 @@ def run : IO Unit := do
   assertEqual "GA40 binding conflicts without invalidating drive computation"
     (ga40a, ga40b)
     ([false, false, true], .baseChanged)
-  let scoreNext : ScoreAdapter.State := { score with note := { score.note with pitch := 72 } }
+  let scoreNext : ScoreAdapter.State := { score with note := { score.note with pitch := .midi 72 } }
   let ga41a ← scoreFlagsStep score scoreNext
   let ga41b ← scoreCheckStep scoreNext bound
   assertEqual "GA41 score pitch computation changes without invalidating score identity"

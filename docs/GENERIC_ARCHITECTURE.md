@@ -287,6 +287,6 @@ SVS 的解释器 key 由载荷的底料 schema 唯一确定，`anchorVersion` �
 
 6E：`realize_blocked` 保证未匹配时原样返回证据；匹配后由 `realize_success` 和 `realize_rejected` 分别约束成功结果与拒绝位置、原因。自动求值不产生历史命令；显式重挂仍由领域准备并提交。
 
-当前工程为 512 条公开定理，全部检查合计 675 项。
+当前工程为 521 条公开定理，全部检查合计 695 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

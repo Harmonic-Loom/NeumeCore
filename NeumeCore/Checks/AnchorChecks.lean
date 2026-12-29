@@ -125,9 +125,9 @@ def fixtures : List String := []
 
 def run : IO Unit := do
   -- 5A：直接求值与经同一个 bind 入口求值得到同样的完整证据。
-  let original : Score := ⟨⟨"note", 0, 480, 60, none, none, false⟩, 1/2⟩
+  let original : Score := ⟨⟨"note", 0, 480, .midi 60, none, none, false⟩, 1/2⟩
   let pitch : ScoreCapture :=
-    Binding.mk "note" (PinPayload.scorePitchV2 [(120, 64)]) (0 : Int) "note"
+    Binding.mk "note" (PinPayload.scorePitchV2 [(120, .midi 64)]) (0 : Int) "note"
   let scoreSaved : Description ScoreCapture :=
     { interpreter := "check.scoreRegionV1", version := 1, capture := pitch }
   let scoreDirect ← inspectScore pitch original

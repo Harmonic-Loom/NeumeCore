@@ -9,7 +9,7 @@
 实现 → 用 tools/conformance/replay.py 接上 vectors.json → 某个 suite 全绿 → 下一层
 ```
 
-最终目标是 **675 条向量全过**；不需要把 `*Laws.lean` 的证明翻过去。
+最终目标是 **695 条向量全过**；不需要把 `*Laws.lean` 的证明翻过去。
 
 ## 1. 移植是什么、不是什么
 
@@ -36,7 +36,7 @@
 ## 2. 推荐顺序与验收关卡
 
 下表每行是一个可独立验收的 suite；**条数与名字由 `vectors.json` 固定**
-（当前 19 个 suite，共 675 条）。
+（当前 21 个 suite，共 695 条）。
 
 | suite | 条数 | 层 / 读什么 |
 | --- | --- | --- |
@@ -48,6 +48,7 @@
 | Resolve | 22 | L3：`Editing/Resolve.lean`、`Generic/CheckEngine.lean` |
 | Syllable | 10 | L4：`SVS/Syllable.lean`（显式 melisma 分组派生） |
 | PhonologyRef | 13 | L4：`SVS/PhonologyRef.lean`（unit/segment 引用解析） |
+| Pitch | 14 | L4：`SVS/Pitch.lean`（抽象音高、精确投影与构造校验） |
 | Windowing | 20 | L4：`SVS/Windowing.lean`（分窗、缓存渲染） |
 | Pin | 18 | L5：`SVS/Pin.lean`（pin 身份、载荷 schema、替换规则） |
 | PinBinding | 17 | L5 / Generic：`Generic/PinBinding.lean`（Evidence、绑定、scope） |
@@ -59,6 +60,7 @@
 | Generic | 61 | 公共层：`Generic/Protocol.lean`、`DependencyGraph.lean`、`CheckPipeline.lean`、`Repatch.lean`、`Cascade*.lean`、`StageGraph.lean`、`ContentCache.lean` 等 |
 | Anchor | 25 | 公共锚点：`Generic/Anchor.lean`、`Generic/PinBinding.lean` |
 | GridAnchor | 24 | 实例：`Instances/GridAnchor.lean`（只依赖 Generic，是二次盲测） |
+| GenerationGraph | 6 | L5：`SVS/GenerationGraph.lean`（生成引用与分支恢复） |
 
 **建议节奏**：
 
@@ -171,7 +173,7 @@ def call(op, args, ctx):
 1. `lake build`（参考实现）仍全绿——它不是你的实现的一部分，但可用来重新生成向量；
 2. 目标语言实现自己的单元测试；建议至少含 `ReplayConsistent`（HC-04）与
    `CacheSound`（HC-13）的对应性质；
-3. 用 `tools/conformance/replay.py` 接上你的 backend，**675/675 通过**；
+3. 用 `tools/conformance/replay.py` 接上你的 backend，**695/695 通过**；
 4. 逐条对照 [HOST_CONTRACTS.md](HOST_CONTRACTS.md) 列出你使用的宿主回调以及它们的
    失败语义；向量没过 100% 之前不要宣称等价；
 5. 如果你更换了摘要算法 / ID 方案 / provider：还要在「你的生产 fixture」下重跑你自己

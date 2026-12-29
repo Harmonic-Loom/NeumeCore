@@ -102,7 +102,8 @@ support(pin, context) =
 
 ## 6. Tempo 是坐标重参数化，不是普通内容变化
 
-一条以 `note_tick` 存储的 pitch 曲线由相对 tick offset 和 MIDI value 组成。tempo 改变时，音乐的
+一条以 `note_tick` 存储的 pitch 曲线由相对 tick offset 和精确 pitch value 组成（绝对音高为
+`Pitch`，相对偏移为 `Coord`）。tempo 改变时，音乐的
 相对位置和 value 可以都不变，变化的是它们对应的绝对 frame。
 
 ```text

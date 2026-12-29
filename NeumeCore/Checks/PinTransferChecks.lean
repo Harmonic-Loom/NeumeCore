@@ -29,7 +29,7 @@ private def digest : PinBase → String
   | _ => "unsupported"
 
 private def insert (name : String) (start stop : Nat) (after : Option ElemId) : TrackBatch PinNote PinPayload :=
-  let note : PinNote := ⟨name, start, stop, 60, none, none, false⟩
+  let note : PinNote := ⟨name, start, stop, .midi 60, none, none, false⟩
   ("lead", [.insert name after],
     { elements := [(name, .upsert (.content note))]
       spanSnapshot := [(name, .upsert ((start : Coord), (stop : Coord)))] })
@@ -62,7 +62,18 @@ private def regenerate (run : Generation) (pin : Slice) (node : Fin run.graph.si
     | .input _ _ _ => 0
     | .intervention _ => 0
     | .output _ _ _ => parents.sum) node
-  { pin with points := pin.points.map fun (offset, value) => (offset, value + shift) }
+  let shiftValue : PitchValue → PitchValue
+    | .absolute (.midi semitones) => .absolute (.midi (semitones + shift))
+    | .absolute (.ratio ratio) => .absolute (.ratio (ratio + shift))
+    | .offset offset => .offset (offset + shift)
+  { pin with points := pin.points.map fun (offset, value) => (offset, shiftValue value) }
+
+/-- 本套件只从绝对 pitch 的 slice 取回原始 payload 点列。 -/
+private def rawPitchPoints (points : Points) : List (Int × Pitch) :=
+  points.filterMap fun (offset, value) =>
+    match value with
+    | .absolute pitch => some (offset, pitch)
+    | .offset _ => none
 
 /-- 本套件用到的宿主回调（写入 conformance vector 的 `fixtures`）：
 `digest`（及其变体）、`replay`、probe、观察器与 `FactReader` 都以名字登记。 -/
@@ -198,8 +209,8 @@ def run : IO Unit := do
   let track ← requireOk (Workspace.fetchTrack score "lead")
   let pitch := fun id note points => EditPatch.mkSvs id "lead" note .pitch s!"lead/{note}"
     (.scorePitchV2 points) track.space.version
-  let source := pitch "src" "a" [(0, 60), (10, 62)]
-  let prior := pitch "dst" "b" [(5, 63), (10, 63)]
+  let source := pitch "src" "a" [(0, .midi 60), (10, .midi 62)]
+  let prior := pitch "dst" "b" [(5, .midi 63), (10, .midi 63)]
   let first ← requireOk (← histRunStep (History.new score 10 2) (.attachPatches [source]))
   let address := Address.mk first.cursor "lead" "src"
   let saved ← requireOk (← rememberStep ({ history := first } : Session) address "take" "opening")
@@ -217,7 +228,7 @@ def run : IO Unit := do
   check "PT04 negative tolerance rejected" (failed t04 .invalidTolerance)
   let result ← requireOk (← transplantStep "digest" "none" current { request with mode := .merge 1 })
   let updated ← requireOk (← fetchTrackStep result.history.present "lead")
-  let expected := pitch "new" "b" [(0, 60), (5, 63), (10, 63)]
+  let expected := pitch "new" "b" [(0, .midi 60), (5, .midi 63), (10, .midi 63)]
   check "PT05 inclusive tolerance preserves destination and re-signs" (updated.patches == [expected])
   let target := Address.mk result.history.cursor "lead" "new"
   let traceOut ← traceStep result target
@@ -232,7 +243,9 @@ def run : IO Unit := do
   let archived ← requireOk (← locateStep result "take")
   let segment ← requireOk (← sliceStep "digest" archived)
   let points := segment.points
-  check "PT09 tag survives source pruning without drift" (result.history.rootSeq > address.node && points == [(0, 60), (10, 62)])
+  check "PT09 tag survives source pruning without drift"
+    (result.history.rootSeq > address.node &&
+      points == [(0, .absolute (.midi 60)), (10, .absolute (.midi 62))])
   let t10 ← transplantStep "digest" "none" result request
   check "PT10 stale destination rejected" (failed t10 (.history (.stalePin branch.cursor result.history.cursor)))
   let t11 ← transplantStep "digest" "none" current { request with note := "short" }
@@ -243,7 +256,8 @@ def run : IO Unit := do
     (.history (.execFailed (.trackInvalid "lead" (.duplicatePatchId "dst")))))
   let replaced ← requireOk (← transplantStep "digest" "none" current { request with mode := .replace })
   let replacedTrack ← requireOk (← fetchTrackStep replaced.history.present "lead")
-  check "PT13 replace drops prior points explicitly" (replacedTrack.patches == [pitch "new" "b" points])
+  check "PT13 replace drops prior points explicitly"
+    (replacedTrack.patches == [pitch "new" "b" (rawPitchPoints points)])
   let sliceOther ← sliceStep "other" archived
   check "PT14 historical digest mismatch not tolerated" (failed sliceOther (.staleBase "src"))
   let up15 ← upstreamStep "graph" 2
@@ -255,10 +269,10 @@ def run : IO Unit := do
   let after ← requireOk (← fetchTrackStep imported.history.present "lead")
   let uses17 ← usesStep imported address
   check "PT17 import from pruned branch into unoccupied note"
-    (after.patches == [expected, pitch "again" "a" points] && uses17.length == 2)
+    (after.patches == [expected, pitch "again" "a" (rawPitchPoints points)] && uses17.length == 2)
   let t18 ← transplantStep "digest" "none" { result with history := restored } request
   check "PT18 non-tip commit would break single-step undo" (failed t18 .notAtTip)
-  let offsets : Points := [(0, -2), (10, 1 / 2)]
+  let offsets : List (Int × Coord) := [(0, -2), (10, 1 / 2)]
   let delta := EditPatch.mkSvs "delta" "lead" "a" .pitchOffset "lead/a"
     (.pitchOffsetV2 offsets) track.space.version
   let dual ← requireOk (← histRunStep branch (.attachPatches [delta]))
@@ -274,7 +288,7 @@ def run : IO Unit := do
     (fun (resolved, notes) => lower resolved notes))
   check "PT20 lowering shifts time only and keeps both value domains"
     (lowered.pitchOffset.lookup "b" == some (.pitchOffsets [(480, -2), (490, 1 / 2)]) &&
-     lowered.pitch.lookup "b" == some (.pitchPoints [(485, 63), (490, 63)]))
+     lowered.pitch.lookup "b" == some (.pitchPoints [(485, .midi 63), (490, .midi 63)]))
   let dp21a ← step "NeumeCore.PinLifecycle.describePayload" ((.pitch, delta.payload) : PinChannel × PinPayload)
     (fun (ch, pl) => describePayload ch pl)
   let dp21b ← step "NeumeCore.PinLifecycle.describePayload" ((.pitchOffset, source.payload) : PinChannel × PinPayload)
@@ -472,16 +486,16 @@ def run : IO Unit := do
     | "pt63" => fun ref _ => some (if ref == oldRef then baseline else changed)
     | "pt64" => fun ref _ => some (if ref == oldRef then baseline else { changed with points := [] })
     | _ => fun _ _ => none
-  let obs63Out : Except Error Points ← step "NeumeCore.PinTransfer.compareObservations"
+  let obs63Out : Except Error (List (Int × Coord)) ← step "NeumeCore.PinTransfer.compareObservations"
     (chained, oldRef, newRef, "pt63")
     (fun (s, l, r, sel) => compareObservations s l r (observeByName sel))
   let obs63 ← requireOk obs63Out
   check "PT63 aligned observations report exact signed deltas"
     (obs63 == baseline.points.map (fun point => (point.1, (1/2 : Coord))))
-  let obs64a : Except Error Points ← step "NeumeCore.PinTransfer.compareObservations"
+  let obs64a : Except Error (List (Int × Coord)) ← step "NeumeCore.PinTransfer.compareObservations"
     (chained, oldRef, newRef, "none")
     (fun (s, l, r, sel) => compareObservations s l r (observeByName sel))
-  let obs64b : Except Error Points ← step "NeumeCore.PinTransfer.compareObservations"
+  let obs64b : Except Error (List (Int × Coord)) ← step "NeumeCore.PinTransfer.compareObservations"
     (chained, oldRef, newRef, "pt64")
     (fun (s, l, r, sel) => compareObservations s l r (observeByName sel))
   check "PT64 missing and incompatible observations are distinct"

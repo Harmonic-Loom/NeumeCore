@@ -5,9 +5,9 @@
 它**不实现**语音合成、音频处理、模型推理或 UI；它只用纯函数和机器核验定理回答一件事：
 **当用户在编辑器里做了一次操作，工程状态应该变成什么、哪些绑定必须失效、失败时如何确定性降级。**
 
-- **103 个 `.lean` 文件**，**512 条公开定理**（含私有辅助引理共 700 条），**681 项可执行检查**
+- **106 个 `.lean` 文件**，**521 条公开定理**（含私有辅助引理共 709 条），**695 项可执行检查**
 - **零外部 Lean 依赖**（无 Mathlib），全部定理经 `#print axioms` 核验仅依赖标准公理 `[propext, Classical.choice, Quot.sound]`，无 `sorry` / `admit` / 自定义 `axiom`
-- **跨语言验收**：可导出 681 条零依赖 JSON conformance vector，供 Rust / TypeScript / Python / Elixir 等任意语言实现直接回放对齐
+- **跨语言验收**：可导出 695 条零依赖 JSON conformance vector，供 Rust / TypeScript / Python / Elixir 等任意语言实现直接回放对齐
 
 ## 它解决什么问题？
 
@@ -33,7 +33,7 @@
 | `NeumeCore/SVS/` | SVS 领域语义：melisma 音节分组、分窗与缓存、音素引用、Pin 生命周期、模型输出干预级联、手势联动、轻量状态机与生成图版本引用 |
 | `NeumeCore/Generic/` | 领域无关的公共协议、DAG 失效传播与拓扑求值、产物门禁、内容寻址缓存与公共锚点闭包 |
 | `NeumeCore/Instances/` | 公共协议的具体领域实例（含二维矩阵盲测 `GridAnchor`）与旧行为兼容性证明 |
-| `NeumeCore/Checks/` | 681 项可执行检查与 `Conformance/` 向量记录器 |
+| `NeumeCore/Checks/` | 695 项可执行检查与 `Conformance/` 向量记录器 |
 | `docs/`、`paper/` | 架构说明、移植指南、宿主契约与 Typst 文章源稿 |
 
 根目录的 [NeumeCore.lean](NeumeCore.lean) 是统一导入入口，[Main.lean](Main.lean) 是检查程序入口。各模块的详细定理、检查明细与 24 条不可省略的语义见 [docs/REFERENCE.md](docs/REFERENCE.md)。
@@ -55,12 +55,12 @@ lake exe neume_core --emit-vectors vectors.json
 
 ## conformance vector 导出
 
-`lake exe neume_core --emit-vectors <path>` 在跑完全部 681 项检查后，将每条断言及其内核调用写成 JSON（每条向量一行，整体合法），供其它语言实现直接回放：
+`lake exe neume_core --emit-vectors <path>` 在跑完全部 695 项检查后，将每条断言及其内核调用写成 JSON（每条向量一行，整体合法），供其它语言实现直接回放：
 
 | `level` | 当前条数 | 内容与回放方式 |
 | --- | --- | --- |
-| `op` | 236 | `{op, args, expect}`：单次内核调用，解码参数后比较结果 |
-| `trace` | 439 | `{steps: [{op, args, result}], expect}`：状态演化脚本，按顺序重放并逐步比较 `result` |
+| `op` | 250 | `{op, args, expect}`：单次内核调用，解码参数后比较结果 |
+| `trace` | 445 | `{steps: [{op, args, result}], expect}`：状态演化脚本，按顺序重放并逐步比较 `result` |
 | `assert` | 0 | `{expect}`：仅作记录器兜底，当前导出不含裸断言 |
 
 - `op` 为内核全限定名，`args` 只含纯数据；宿主回调（digest、probe、minter、provider 等）按名字登记在套件的 `fixtures` 中，定义见对应 `*Checks.lean`。

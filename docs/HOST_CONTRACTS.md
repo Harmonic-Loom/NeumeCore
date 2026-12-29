@@ -45,6 +45,7 @@ NeumeCore 的内核是**纯函数与纯数据类型**：不读时钟、不发网
 | HC-11 | 内容缓存策略 | `CachePolicy` + `KVStore` + `stabilize` | `ContentCache.cachedRun` | 键要覆盖一切能改变结果的输入；命中 = 新鲜重算 |
 | HC-12 | channel / stage 策略 | `ChannelSpec`、`CheckPipeline` | `Resolve.runCheck`、`checkedProbe` | 纯回调；阶段次序与短路规则不得改 |
 | HC-13 | 窗口渲染与缓存 | `Renderer`、`Cache` | `Windowing.Replay.cachedRender(All)` | `CacheSound`：命中值必须等于同一完整 key 的新鲜渲染 |
+| HC-14 | 音高投影 | `Pitch → PitchProjection`、`toMidi?`、`toFrequencyRatio?` | `PinNote.pitch`、绝对音高 pin、宿主渲染与 MIDI 导出 | 精确值留在内核；只有在宿主边界才可换为带参考频率的浮点 Hz/MIDI，且不得回写摘要或历史 |
 
 ---
 
@@ -430,6 +431,40 @@ def CacheSound (render : Renderer ...) (cache : Cache ...) : Prop :=
   另一个输入的组合。
 
 **验例**：`Windowing` 20。
+
+---
+
+## HC-14 音高投影到 MIDI / 频率
+
+**内核形状**（`NeumeCore/SVS/Pitch.lean`）：
+
+```lean
+inductive Pitch where
+  | midi (semitones : Coord)
+  | ratio (ratio : Coord)
+
+inductive PitchProjection where
+  | midi (semitones : Coord)
+  | frequencyRatio (ratio : Coord)
+
+def Pitch.exact : Pitch → PitchProjection
+```
+
+**义务**
+
+- `Pitch.midi` 是精确半音坐标：整数 MIDI 音号直接放入，N-TET 步进用
+  `12 * step / N` 表达；`Pitch.ratio` 是相对参考频率（1/1）的精确频率比，比例来自纯律、
+  五度相生律等系统。需要构造校验时用 `Pitch.ofRatio` / `Pitch.ofEdo`；公开构造器本身
+  不承担业务范围校验，宿主不能把未校验值当作合法工程数据写回。
+- `Pitch.exact` 与 `toMidi?` / `toFrequencyRatio?` 只在对应精确域返回值；无法精确投影的
+  一侧是 `none`。`Pitch -> Hz` 或 `ratio -> MIDI key` 需要参考频率、对数/指数与浮点，
+  只能在宿主或声学引擎边界完成，结果不得写进 `PinNote`、pin payload、History 或摘要。
+- MIDI 是交换投影，不是内部真值。把 `Pitch.ratio` 导出成普通 MIDI key number 是有损的；
+  导出器必须使用 MTS / pitch bend 等真音高编码，或显式告知调用方舍入/损失。
+- 模型输出的 `OutputCore` pitch 仍是帧域 MIDI 投影（`[0,127]` 校验）；宿主在进入模型前
+  把 `Pitch` 投影成模型所要求的 MIDI/Hz。该输出投影不反向约束乐谱音高类型。
+
+**验例**：`Pitch` 14（`PitchChecks`）。
 
 ---
 

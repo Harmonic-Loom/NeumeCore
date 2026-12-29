@@ -49,7 +49,7 @@ end PinChannel
 /-- v2 `pitch_curve_v2` 控制点（`note_tick` 相对偏移 + 相对 anchor handle）。 -/
 structure CurvePointV2 where
   offsetTick : Int
-  value : Coord
+  value : Pitch
   handleLeft : Option (Int × Coord) := none
   handleRight : Option (Int × Coord) := none
   deriving Repr, DecidableEq
@@ -62,7 +62,7 @@ structure SegmentDuration where
 
 /-- 七种 payload schema 对应的纯值负载。 -/
 inductive PinPayload where
-  | scorePitchV2 (values : List (Int × Coord))
+  | scorePitchV2 (values : List (Int × Pitch))
   | pitchOffsetV2 (values : List (Int × Coord))
   | pitchCurveV2 (points : List CurvePointV2)
   | phonemeDurationV2 (values : List SegmentDuration)

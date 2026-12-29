@@ -9,7 +9,26 @@ namespace NeumeCore.PinTransfer
 
 open PinLifecycle
 
-abbrev Points := List (Int × Coord)
+/-- 音高 pin 的点列；绝对音高与相对偏移已在 `PitchValue` 中分开量纲。 -/
+abbrev Points := List (Int × PitchValue)
+
+namespace PitchValue
+
+/-- 在值自身坐标域内的数值：MIDI 为半音、ratio 为频率比、offset 为偏移量。
+该值用于同域内的排序/容差比较，不把不同量纲混在一起。 -/
+def measure : PitchValue → Coord
+  | .absolute (.midi semitones) => semitones
+  | .absolute (.ratio ratio) => ratio
+  | .offset offset => offset
+
+/-- 只有同一量纲（MIDI 半音、频率比或偏移）才可比较。 -/
+def sameDomain : PitchValue → PitchValue → Bool
+  | .absolute (.midi _), .absolute (.midi _) => true
+  | .absolute (.ratio _), .absolute (.ratio _) => true
+  | .offset _, .offset _ => true
+  | _, _ => false
+
+end PitchValue
 
 inductive PointKind where
   | absolutePitch
@@ -20,9 +39,22 @@ def PointKind.channel : PointKind → PinChannel
   | .absolutePitch => .pitch
   | .pitchOffset => .pitchOffset
 
-def PointKind.encode : PointKind → Points → PinPayload
-  | .absolutePitch => .scorePitchV2
-  | .pitchOffset => .pitchOffsetV2
+private def collectAbsolute : Points → Option (List (Int × Pitch))
+  | [] => some []
+  | (offset, .absolute value) :: rest =>
+      (collectAbsolute rest).map fun tail => (offset, value) :: tail
+  | _ => none
+
+private def collectOffsets : Points → Option (List (Int × Coord))
+  | [] => some []
+  | (offset, .offset value) :: rest =>
+      (collectOffsets rest).map fun tail => (offset, value) :: tail
+  | _ => none
+
+/-- 将带量纲的点列编码回对应的 payload；量纲不匹配返回 `none`。 -/
+def PointKind.encode? : PointKind → Points → Option PinPayload
+  | .absolutePitch, points => (collectAbsolute points).map .scorePitchV2
+  | .pitchOffset, points => (collectOffsets points).map .pitchOffsetV2
 
 structure Slice where
   kind : PointKind
@@ -241,7 +273,7 @@ def operationImpact (run : Generation) (session : Session) (operation : NodeId)
 
 end Generation
 
-def validate (note : PinNote) (points : Points) : Except Error Unit := do
+def validate {Value : Type} (note : PinNote) (points : List (Int × Value)) : Except Error Unit := do
   let offsets := points.map Prod.fst
   if offsets.isEmpty || !decide (offsets.Pairwise (· < ·)) then throw .invalidPoints
   (checkPitchOffsets note.id ((note.endTick : Int) - note.startTick) offsets).mapError Error.pin
@@ -249,8 +281,10 @@ def validate (note : PinNote) (points : Points) : Except Error Unit := do
 def extract (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch) :
     Except Error Slice := do
   let segment : Slice ← match patch.payload with
-    | .scorePitchV2 points => pure ⟨.absolutePitch, points⟩
-    | .pitchOffsetV2 points => pure ⟨.pitchOffset, points⟩
+    | .scorePitchV2 points =>
+        pure ⟨.absolutePitch, points.map fun (offset, value) => (offset, .absolute value)⟩
+    | .pitchOffsetV2 points =>
+        pure ⟨.pitchOffset, points.map fun (offset, value) => (offset, .offset value)⟩
     | _ => throw (.unsupported patch.pid)
   let .ordinal anchor := patch.anchor | throw (.unsupported patch.pid)
   if anchor.refs != [patch.noteId] || patch.trackId != track.id || patch.pinChannel? != some segment.kind.channel ||
@@ -272,6 +306,19 @@ def slice (digest : PinBase → String) (tag : Tag) : Except Error Slice := do
 def accepts (tolerance reference observed : Coord) : Bool :=
   decide (reference ≤ observed + tolerance ∧ observed ≤ reference + tolerance)
 
+namespace PitchValue
+
+/-- 在值自身的坐标域内比较容差；跨量纲（MIDI/ratio/offset）直接判否。 -/
+def accepts (tolerance : Coord) (reference observed : PitchValue) : Bool :=
+  if sameDomain reference observed then
+    PinTransfer.accepts tolerance (measure reference) (measure observed)
+  else false
+
+def delta? (before after : PitchValue) : Option Coord :=
+  if sameDomain before after then some (measure after - measure before) else none
+
+end PitchValue
+
 inductive Acceptance where
   | exact
   | within (tolerance : Coord)
@@ -285,17 +332,19 @@ def matchesFeature (policy : Acceptance) (reference observed : Slice) : Except E
   let offsets := reference.points.map Prod.fst
   if offsets.isEmpty || !decide (offsets.Pairwise (· < ·)) then throw .invalidPoints
   return reference.kind == observed.kind && offsets == observed.points.map Prod.fst &&
-    (reference.points.zip observed.points).all fun (before, after) => accepts tolerance before.2 after.2
+    (reference.points.zip observed.points).all fun (before, after) =>
+      PitchValue.accepts tolerance before.2 after.2
 
 def compose {Value : Type} (mode : Mode) (source target : List Value)
-    (key : Value → Int) (measure : Value → Coord) : Except Error (List Value) := do
+    (key : Value → Int) (measure : Value → Coord)
+    (compatible : Value → Value → Bool := fun _ _ => true) : Except Error (List Value) := do
   match mode with
   | .replace => return source
   | .merge tolerance =>
     if tolerance < 0 then throw .invalidTolerance
     let existing := fun value => target.find? (fun item => key item == key value)
     let conflicts := fun value => (existing value).any fun old =>
-      !accepts tolerance (measure value) (measure old)
+      !compatible value old || !accepts tolerance (measure value) (measure old)
     if let some value := source.find? conflicts then throw (.conflict (key value))
     let additions := source.filter fun value => (existing value).isNone
     return (target ++ additions).mergeSort (fun left right => key left ≤ key right)
@@ -380,9 +429,12 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   let some note := findNote (SvsTrack.notes track) request.note | throw (.pin (.unknownNote request.note))
   let (previous, prior) ← readTarget track request channel fun old => do
     return (← extract digest track old).points
-  let merged ← compose request.mode segment.points prior Prod.fst Prod.snd
+  let merged ← compose request.mode segment.points prior Prod.fst
+    (fun value => PitchValue.measure value.2)
+    (fun left right => PitchValue.sameDomain left.2 right.2)
   validate note merged
-  prepareReplacement digest tag request track previous none channel (segment.kind.encode merged)
+  let some payload := segment.kind.encode? merged | throw .invalidPoints
+  prepareReplacement digest tag request track previous none channel payload
 
 structure Comparison (Value : Type) where
   before : Value
@@ -411,7 +463,7 @@ def resolveFragment (session : Session) (ref : FragmentRef) : Except Error SvsWo
   return workspace
 
 def compareObservations (session : Session) (left right : FragmentRef)
-    (observe : FragmentRef → SvsWorkspace → Option Slice) : Except Error Points := do
+    (observe : FragmentRef → SvsWorkspace → Option Slice) : Except Error (List (Int × Coord)) := do
   let first ← resolveFragment session left
   let second ← resolveFragment session right
   let some before := observe left first | throw (.missingObservation left.node)
@@ -419,7 +471,12 @@ def compareObservations (session : Session) (left right : FragmentRef)
   let offsets := before.points.map Prod.fst
   if before.kind != after.kind || offsets != after.points.map Prod.fst || offsets.isEmpty ||
       !decide (offsets.Pairwise (· < ·)) then throw .incomparable
-  return before.points.zipWith (fun old new => (old.1, new.2 - old.2)) after.points
+  let deltas := before.points.zipWith (fun old new =>
+    (old.1, PitchValue.delta? old.2 new.2)) after.points
+  deltas.mapM fun (offset, delta) =>
+    match delta with
+    | some value => pure (offset, value)
+    | none => throw .incomparable
 
 def citeFragment (session : Session) (subject : FragmentRef) (note : Editing.Annotation FragmentRef) :
     Except Error Session := do

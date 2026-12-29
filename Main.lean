@@ -7,6 +7,7 @@ import NeumeCore.Checks.WorkspaceChecks
 import NeumeCore.Checks.ResolveChecks
 import NeumeCore.Checks.SyllableChecks
 import NeumeCore.Checks.PhonologyRefChecks
+import NeumeCore.Checks.PitchChecks
 import NeumeCore.Checks.PinChecks
 import NeumeCore.Checks.PinLifecycleChecks
 import NeumeCore.Checks.PinTransferChecks
@@ -199,6 +200,7 @@ def main (args : List String) : IO Unit := do
   suite "Resolve" NeumeCore.ResolveChecks.fixtures NeumeCore.ResolveChecks.run
   suite "Syllable" NeumeCore.SyllableChecks.fixtures NeumeCore.SyllableChecks.run
   suite "PhonologyRef" NeumeCore.PhonologyRefChecks.fixtures NeumeCore.PhonologyRefChecks.run
+  suite "Pitch" NeumeCore.PitchChecks.fixtures NeumeCore.PitchChecks.run
   suite "Pin" NeumeCore.PinChecks.fixtures NeumeCore.PinChecks.run
   suite "PinLifecycle" NeumeCore.PinLifecycleChecks.fixtures NeumeCore.PinLifecycleChecks.run
   suite "PinTransfer" NeumeCore.PinTransferChecks.fixtures NeumeCore.PinTransferChecks.run

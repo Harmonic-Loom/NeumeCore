@@ -261,7 +261,13 @@ def checkDurationV2Values {Ph : Type} (noteId : ElemId) (membership : Membership
 def expressible {Ph : Type} (notes : List PinNote) (notePhonemes : NotePhonemes Ph)
     (noteId : ElemId) (payload : PinPayload) : Except LifecycleError Unit :=
   match payload with
-  | .scorePitchV2 values | .pitchOffsetV2 values =>
+  | .scorePitchV2 values =>
+      match findNote notes noteId with
+      | none => .error (.unknownNote noteId)
+      | some note =>
+          let span := (note.endTick : Int) - (note.startTick : Int)
+          checkPitchOffsets noteId span (values.map Prod.fst)
+  | .pitchOffsetV2 values =>
       match findNote notes noteId with
       | none => .error (.unknownNote noteId)
       | some note =>
@@ -308,8 +314,14 @@ def expressibleOrRedirect {Ph : Type} (notes : List PinNote) (notePhonemes : Not
 -- 5. Lowering（`Neume.Pin.Lower`）
 -- ============================================================
 
+/-- 音高 pin 的标量域：绝对音高保持抽象 `Pitch`，相对修正保持精确 `Coord`。 -/
+inductive PitchValue where
+  | absolute (value : Pitch)
+  | offset (value : Coord)
+  deriving Repr, DecidableEq
+
 inductive FrameIntent where
-  | point (channel : PinChannel) (frame value : Coord)
+  | point (channel : PinChannel) (frame : Coord) (value : PitchValue)
   | duration (segment : SegmentRef) (start length : Coord)
   deriving Repr, DecidableEq
 
@@ -329,12 +341,16 @@ def projectIntent {Ph : Type} (warp : Warp) (notes : List PinNote) (probe : Note
     | some frame => Except.ok frame
     | none => Except.error (ProjectionFailure.uncovered tick)
   match effective with
-  | .scorePitchV2 points | .pitchOffsetV2 points =>
+  | .scorePitchV2 points =>
     let some note := findNote notes noteId | throw (.invalid (.unknownNote noteId))
     points.mapM fun (offset, value) => do
       let frame ← frameAt ((note.startTick : Coord) + offset)
-      let channel := if effective.schema == .scorePitchV2 then PinChannel.pitch else PinChannel.pitchOffset
-      return .point channel frame value
+      return .point .pitch frame (.absolute value)
+  | .pitchOffsetV2 points =>
+    let some note := findNote notes noteId | throw (.invalid (.unknownNote noteId))
+    points.mapM fun (offset, value) => do
+      let frame ← frameAt ((note.startTick : Coord) + offset)
+      return .point .pitchOffset frame (.offset value)
   | .phonemeDurationV2 values =>
     values.mapM fun value => do
       let some start := startOf value.segment | throw (.missingStart value.segment)
@@ -356,13 +372,13 @@ structure ResolvedPin where
 
 structure LoweredCurvePoint where
   tick : Int
-  value : Coord
+  value : Pitch
   handleLeft : Option (Int × Coord) := none
   handleRight : Option (Int × Coord) := none
   deriving Repr, DecidableEq
 
 inductive LoweredPayload where
-  | pitchPoints (points : List (Int × Coord))
+  | pitchPoints (points : List (Int × Pitch))
   | pitchOffsets (points : List (Int × Coord))
   | pitchCurve (points : List LoweredCurvePoint)
   | phonemeDuration (durations : List (Int × Int))

@@ -34,10 +34,14 @@ theorem bodyHost_realizes : bodyView.Realizes bodyHost := by
   intro node state parents
   rfl
 
-/-- score 身份检查不钉音高；此计算却读取音高。歌词长度只是独立计算的示例。 -/
-def scoreView : ComputationView graph ScoreAdapter.State Int Int where
+/-- score 身份检查不钉音高；此计算却读取音高的精确坐标。歌词长度只是独立计算的示例。
+这里只比较数值是否变化，并不把 MIDI 半音与频率比混作同一种乐理量。 -/
+def scoreView : ComputationView graph ScoreAdapter.State Coord Coord where
   project state node :=
-    if node.val = 0 then state.note.pitch
+    if node.val = 0 then
+      match state.note.pitch with
+      | .midi semitones => semitones
+      | .ratio ratio => ratio
     else if node.val = 2 then Int.ofNat ((state.note.lyric.getD "").length) else 0
   compute _ fact parents := fact + parents.sum
 

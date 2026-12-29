@@ -111,7 +111,7 @@ private theorem checkPitchOffsets_ok_iff (noteId : ElemId) (span : Int) (offsets
       · simp [h]
 
 theorem expressible_scorePitchV2_iff {Ph : Type} (notes : List PinNote)
-    (np : NotePhonemes Ph) (noteId : ElemId) (values : List (Int × Coord)) :
+    (np : NotePhonemes Ph) (noteId : ElemId) (values : List (Int × Pitch)) :
     expressible notes np noteId (.scorePitchV2 values) = .ok () ↔
       ∃ note, findNote notes noteId = some note ∧
         ∀ offset ∈ values.map Prod.fst,
@@ -326,7 +326,7 @@ theorem expressibleOrRedirect_durationV2_redirects_drifted_unit {Ph : Type}
 theorem lowerOne_scorePitchV2_preserves_length_no_clamping
     (notes : List PinNote) (memberships : List Membership)
     (patchId baseDigest : String) (noteId : ElemId) (note : PinNote)
-    (values : List (Int × Coord))
+    (values : List (Int × Pitch))
     (hfound : findNote notes noteId = some note) :
     lowerOne notes memberships
         { patchId := patchId
@@ -645,15 +645,15 @@ theorem replacePin_stalePin_rejected {Ph : Type}
     History.run_stalePin (Command.executeReplay defaultPatchIdMinter) h _ _ hne]
 
 theorem tempo_reprojects_tick {Ph : Type} (notes : List PinNote) (probe : NotePhonemes Ph)
-    (startOf : SegmentRef → Option Coord) (note : PinNote) (offset : Int) (value : Coord)
+    (startOf : SegmentRef → Option Coord) (note : PinNote) (offset : Int) (value : Pitch)
     (found : findNote notes note.id = some note)
     (valid : expressibleOrRedirect notes probe note.id (.scorePitchV2 [(offset, value)]) =
       .ok (.scorePitchV2 [(offset, value)], false))
     (warp : Warp) (frame : Coord)
     (mapped : Warp.evalAt warp ((note.startTick : Coord) + offset) = some frame) :
     projectIntent warp notes probe startOf note.id (.scorePitchV2 [(offset, value)]) =
-      .ok [.point .pitch frame value] := by
+      .ok [.point .pitch frame (.absolute value)] := by
   simp [projectIntent, valid, found, mapped, Except.mapError, bind, Except.bind, pure, Except.pure,
-    List.mapM, List.mapM.loop, PinPayload.schema]
+    List.mapM, List.mapM.loop]
 
 end NeumeCore.PinLifecycle

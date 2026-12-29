@@ -22,7 +22,7 @@ open NeumeCore.PinLifecycle
 open NeumeCore.Gestures
 
 private def mkNote (id : ElemId) (startTick endTick : Nat) (lyric : String)
-    (pitch : Int := 60) (melisma : Bool := false) : PinNote :=
+    (pitch : Pitch := .midi 60) (melisma : Bool := false) : PinNote :=
   { id := id
     startTick := startTick
     endTick := endTick
@@ -131,9 +131,10 @@ def run : IO Unit := do
 
   let srDigest := testDigest (.scoreRegionV1 (deriveScoreRegionV1 "lead" n1))
   let inBoundsPitch : SvsPatch :=
-    EditPatch.mkSvs "sp1" "lead" "n1" .pitch srDigest (.scorePitchV2 [(0, 62), (120, 63)]) atVer
+    EditPatch.mkSvs "sp1" "lead" "n1" .pitch srDigest
+      (.scorePitchV2 [(0, .midi 62), (120, .midi 63)]) atVer
   let oobPitch : SvsPatch :=
-    EditPatch.mkSvs "sp2" "lead" "n1" .pitch srDigest (.scorePitchV2 [(300, 64)]) atVer
+    EditPatch.mkSvs "sp2" "lead" "n1" .pitch srDigest (.scorePitchV2 [(300, .midi 64)]) atVer
   let g03a ← step "NeumeCore.PinLifecycle.expressible"
     (leadSplit.notes, "n1", inBoundsPitch.payload)
     (fun (ns, nid, pl) => expressible ns npTwo nid pl)
@@ -163,12 +164,12 @@ def run : IO Unit := do
        noteId := some "n1", channel := some .duration, reason := .baseChanged }]
 
   -- G05–G09: MergeNotes 联动
-  let n2 := mkNote "n2" 480 960 "mi" 64
-  let n3 := mkNote "n3" 960 1440 "lu" 67
+  let n2 := mkNote "n2" 480 960 "mi" (.midi 64)
+  let n3 := mkNote "n3" 960 1440 "lu" (.midi 67)
   let srN2Digest := testDigest (.scoreRegionV1 (deriveScoreRegionV1 "lead" n2))
   let leadMergeBase := mkWorkspace [("lead", [n1, n2, n3])]
   let pOnN2 : SvsPatch :=
-    EditPatch.mkSvs "p_n2" "lead" "n2" .pitch srN2Digest (.scorePitchV2 [(60, 70)])
+    EditPatch.mkSvs "p_n2" "lead" "n2" .pitch srN2Digest (.scorePitchV2 [(60, .midi 70)])
       (fetchTrack leadMergeBase "lead").space.version
   let leadMergeWs := attach leadMergeBase [pOnN2]
 
@@ -229,9 +230,9 @@ def run : IO Unit := do
 
   -- G10–G12: DragNoteAcrossTracks 联动
   let pOnN1b : SvsPatch :=
-    EditPatch.mkSvs "p_n1b" "lead" "n1b" .pitch "d" (.scorePitchV2 [(10, 62)])
+    EditPatch.mkSvs "p_n1b" "lead" "n1b" .pitch "d" (.scorePitchV2 [(10, .midi 62)])
       (fetchTrack splitWs "lead").space.version
-  let multi0 := attach (mkWorkspace [("lead", [n1, mkNote "n1b" 240 480 "la" 60 true]), ("harmony", [])])
+  let multi0 := attach (mkWorkspace [("lead", [n1, mkNote "n1b" 240 480 "la" (.midi 60) true]), ("harmony", [])])
     [pOnN1b]
 
   let g10 ← step "NeumeCore.Gestures.applyGesture"
@@ -254,7 +255,7 @@ def run : IO Unit := do
   check "G10b dragAcross copies content, clears melismaFlag, and migrates zero pins"
     (harmAfterDrag.patches, harmAfterDrag.notes)
     ([],
-      [{ id := "m1", startTick := 0, endTick := 240, pitch := 60,
+      [{ id := "m1", startTick := 0, endTick := 240, pitch := .midi 60,
          lyric := some "la", explicitPhonemes := some [("zh", "l"), ("zh", "a")],
          melismaFlag := false }])
 

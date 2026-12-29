@@ -1,6 +1,6 @@
 # 从编辑器语义到可执行数学：Neume 内核形式化笔记
 
-> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存、与通道无关的锚点闭包）的可执行实现与机器检查证明（101 个 `.lean` 文件、512 条公开定理 / 含私有引理 700 条、675 项可执行检查，0 `sorry`，零外部依赖）。
+> 状态：已完成 Tamale 与 Coconut 全层，以及 Neume D1 显式 melisma 分组、D2 分窗与可重放缓存、D3 stable phonology ref、D4 pin carrier 与生命周期编排、D5 模型输出干预、轻量纯状态机（`RenderJob` / `MixRouting` / `GlobalsGate`）、跨层手势降级联动，以及 `Generic` 公共编排（候选/已验证产物门禁、多阶段链、单遍拓扑求值、内容寻址缓存、与通道无关的锚点闭包）的可执行实现与机器检查证明（106 个 `.lean` 文件、521 条公开定理 / 含私有引理 709 条、695 项可执行检查，0 `sorry`，零外部依赖）。
 
 ## 摘要
 
@@ -50,7 +50,7 @@ Warp 足够小，却包含编辑器内核的典型困难：部分性、复合、
 
 另一处测试也反过来校正了书写测试的人：一组两段 Warp 的复合定义域是 `[1,2]`，像为 `[10,14]`，最初把内点 `3/2` 的像 `12` 误写成区间起点像，运行后即刻暴露。
 
-这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **675 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 48 + History 47 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pin 18 + PinLifecycle 33 + PinTransfer 71 + PinBinding 17 + Anchor 25 + GridAnchor 24 + Output 36 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照，并已支持通过 `lake exe neume_core --emit-vectors <path>` 导出 JSON conformance vectors 供跨语言回放。
+这个偏差说明：把代码写成数学记号并不会自动得到正确语义。随着模块向上生长，可执行场景矩阵从最初 39 项扩展到 141 项、260 项、282 项、292 项、305 项、344 项，再到目前的 **695 项**（Coord/Warp 46 + Temporal 95 + WarpProvider 48 + History 47 + Workspace/Command 52 + Resolve 22 + Syllable 10 + PhonologyRef 13 + Pitch 14 + Pin 18 + PinLifecycle 33 + PinTransfer 71 + PinBinding 17 + Anchor 25 + GridAnchor 24 + Output 36 + Windowing 20 + RuntimeSpec 22 + Gestures 15 + Generic 61 + GenerationGraph 6）。它们作为 Lean 规范的一部分，与 Elixir 语义逐段对照，并已支持通过 `lake exe neume_core --emit-vectors <path>` 导出 JSON conformance vectors 供跨语言回放。
 
 ## 6. Warp 代数律、求值与区间完备刻画
 

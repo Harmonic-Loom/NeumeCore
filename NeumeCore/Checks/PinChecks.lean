@@ -20,7 +20,7 @@ private def note (id : ElemId) (lyric : String) : PinNote :=
   { id := id
     startTick := 0
     endTick := 480
-    pitch := 60
+    pitch := .midi 60
     lyric := some lyric
     explicitPhonemes := none
     melismaFlag := false }
@@ -80,7 +80,7 @@ def run : IO Unit := do
     scoreBase
   vec "D04f score base ignores pitch and absolute drag" "NeumeCore.deriveScoreRegionV1"
     ("track",
-      { noteA with pitch := 72, startTick := 960, endTick := 1440 })
+      { noteA with pitch := .midi 72, startTick := 960, endTick := 1440 })
     (fun (trackId, note) => deriveScoreRegionV1 trackId note)
     scoreBase
   let otherRegion ← step "NeumeCore.deriveScoreRegionV1" ("other", noteA)
@@ -92,9 +92,9 @@ def run : IO Unit := do
     (true, true)
 
   let draggedBase ← step "NeumeCore.derivePhonemeCorrespondenceV1"
-    ("track", { noteB with pitch := 72, startTick := 1200, endTick := 1680 }, memberB,
+    ("track", { noteB with pitch := .midi 72, startTick := 1200, endTick := 1680 }, memberB,
       (groupMembers.map fun member =>
-        { member with pitch := 72, startTick := member.startTick + 720, endTick := member.endTick + 720 }),
+        { member with pitch := .midi 72, startTick := member.startTick + 720, endTick := member.endTick + 720 }),
       some "ph/1")
     (fun (trackId, note, m, members, digest) =>
       derivePhonemeCorrespondenceV1 trackId note m members digest)

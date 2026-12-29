@@ -12,7 +12,7 @@ theorem projection_is_existing_base (s : State) (target : Target) :
 
 /-- 一次性覆盖歌词、音高和绝对坐标变化；结论来自公共检查定理。 -/
 theorem unrelated_edit_preserves_check (s : State) (lyric : Option String)
-    (pitch : Int) (startTick endTick : Nat) (bound : BoundIntent Target ScoreRegionV1) :
+    (pitch : Pitch) (startTick endTick : Nat) (bound : BoundIntent Target ScoreRegionV1) :
     check dependencies s bound =
       check dependencies
         { s with note := { s.note with lyric, pitch, startTick, endTick } } bound :=

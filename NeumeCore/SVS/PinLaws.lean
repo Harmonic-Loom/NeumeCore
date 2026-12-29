@@ -33,7 +33,7 @@ theorem scoreRegionV1_invariant_under_voicebank_switch
 
 /-- 修改音高或拖动绝对 tick 不影响 note_tick 区域身份。 -/
 theorem scoreRegionV1_invariant_under_pitch_and_drag
-    (trackId : TrackId) (note : PinNote) (pitch : Int) (startTick endTick : Nat) :
+    (trackId : TrackId) (note : PinNote) (pitch : Pitch) (startTick endTick : Nat) :
     deriveScoreRegionV1 trackId
         { note with pitch := pitch, startTick := startTick, endTick := endTick } =
       deriveScoreRegionV1 trackId note := by
@@ -56,8 +56,8 @@ theorem scoreRegionV1_detects_track_or_note_change
 /-- 任意逐成员音高/绝对 tick 修改都不影响 correspondence base。 -/
 theorem correspondenceV1_invariant_under_pitch_and_drag
     (trackId : TrackId) (note : PinNote) (membership : Membership) (members : List PinNote)
-    (phonologyDigest : Option String) (notePitch : Int) (noteStart noteEnd : Nat)
-    (pitchOf : PinNote → Int) (startOf endOf : PinNote → Nat) :
+    (phonologyDigest : Option String) (notePitch : Pitch) (noteStart noteEnd : Nat)
+    (pitchOf : PinNote → Pitch) (startOf endOf : PinNote → Nat) :
     derivePhonemeCorrespondenceV1 trackId
         { note with pitch := notePitch, startTick := noteStart, endTick := noteEnd }
         membership
@@ -168,12 +168,14 @@ theorem requiresProbe_false_for_score_v2 (schemas : List PayloadSchema)
 -- 5. Lowering：只平移 anchor，保持 value
 -- ============================================================
 
-theorem lowerPitchV2_shifts_offsets (noteStart : Nat) (offsets : List (Int × Coord)) :
+theorem lowerPitchV2_shifts_offsets {Value : Type} (noteStart : Nat)
+    (offsets : List (Int × Value)) :
     lowerPitchV2 noteStart offsets =
       offsets.map (fun (offset, value) => ((noteStart : Int) + offset, value)) := by
   rfl
 
-theorem lowerPitchV2_preserves_values (noteStart : Nat) (offsets : List (Int × Coord)) :
+theorem lowerPitchV2_preserves_values {Value : Type} (noteStart : Nat)
+    (offsets : List (Int × Value)) :
     (lowerPitchV2 noteStart offsets).map Prod.snd = offsets.map Prod.snd := by
   simp [lowerPitchV2, List.map_map, Function.comp_def]
 

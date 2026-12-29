@@ -23,9 +23,9 @@
 
 ---
 
-## 可执行检查明细（共 675 项）
+## 可执行检查明细（共 695 项）
 
-可执行程序 `lake exe neume_core` 运行 **675 项检查**（含 5 项 Pin 提交边界回归及 71 项 Pin 移植与标注实验），任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值：
+可执行程序 `lake exe neume_core` 运行 **695 项检查**（含 5 项 Pin 提交边界回归及 71 项 Pin 移植与标注实验），任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值：
 
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
@@ -36,6 +36,7 @@
 - **10 项** Neume D1 显式 melisma 分组、删头晋升、出缝断组与拆分并组检查（`SyllableChecks.lean`）；
 - **20 项** Neume D2 分窗阈值/死区/回退、内容局部性与重放缓存检查（`WindowingChecks.lean`）；
 - **13 项** Neume D3 unit/segment 派生解析、四级失败与机械重定向检查（`PhonologyRefChecks.lean`）；
+- **14 项** 抽象音高构造与精确投影检查：正频率比/零等分拒绝、12ET/24-TET/31-TET 步进、纯律与五度相生律比例、MIDI 与频率比的精确分派（`PitchChecks.lean`）；
 - **18 项** Neume D4 pin carrier 生存矩阵、输出隔离与 probe（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
 - **33 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；`projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测；
 - **71 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
@@ -45,13 +46,14 @@
 - **36 项** Neume D5 模型输出干预、`OutputPipeline` 级联与 `OutputEditor` 隔离墙检查（`OutputChecks.lean`）；`OutputPin.feature` 可显式携带原始生成投影和逐帧非负容差；合并仍核验原摘要、帧轴、帧率和段形状。未提供时严格比较摘要。`outputPut` 从原始投影捕获锚，`SlotPatch.toOutputPin` 重放不漂移；显式重挂刷新锚并保留容差。工程快照与命令重放保留原始锚、解释器版本和容差；不支持的版本不能回退到当前解释器。`RenderContext.frameWarp` 仅用于本次渲染，不随工程保存；恢复后由宿主提供，自动生成不得调用 `outputRepatch` 刷新锚。合并时可显式提供 `frameWarp` 证明整个帧窗等距平移；缺口、重叠或需要重采样的变速均拒绝；
 - **22 项** `RenderJob`、`MixRouting` 与 `GlobalsGate`/`TrackGlobals` 检查（`RuntimeSpecChecks.lean`）；
 - **15 项** `SplitNote` / `MergeNotes` / `DragNoteAcrossTracks` 手势降级联动与统一 `SvsHistory` 检查（`GesturesChecks.lean`）；
-- **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、多阶段链（含独立 Result 节点）、DAG 失效传播/单遍拓扑求值以及通用内容寻址缓存检查（`GenericChecks.lean`）。
+- **61 项** 公共协议、现有 score 身份适配、无音符主体的两种状态表示、候选/已验证产物门禁、多阶段链（含独立 Result 节点）、DAG 失效传播/单遍拓扑求值以及通用内容寻址缓存检查（`GenericChecks.lean`）；
+- **6 项** 生成图版本引用绑定、无关 extras 保持、陈旧请求拒绝、撤销/分支/恢复与清除检查（`GenerationGraphChecks.lean`）。
 
 ---
 
 ## 模块与定理总览
 
-当前共 **101 个 `.lean` 文件**，包含 **512 条公开定理**（含私有辅助引理共 **700 条**）；公共架构各阶段的演进明细见 [GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md)。
+当前共 **106 个 `.lean` 文件**，包含 **521 条公开定理**（含私有辅助引理共 **709 条**）；公共架构各阶段的演进明细见 [GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md)。
 
 ### 公共协议与实例
 
@@ -128,11 +130,14 @@
 
 保留两种引用原语：结构引用和生成特征引用。两者共用证据判定，但底料按载荷选择。见 [Pin 存量审计](PIN_AUDIT.md)。
 
+- [Pitch.lean](<../NeumeCore/SVS/Pitch.lean>) & [PitchLaws.lean](<../NeumeCore/SVS/PitchLaws.lean>)（9 条公开定理）：
+  - `Pitch.midi` 用精确有理数保存半音坐标，`Pitch.ratio` 保存相对 1/1 的精确频率比；`ofRatio`、`ofEdo` 在公开构造边界拒绝非法输入。`exact` 把音高分派为 `PitchProjection` 的 `.midi` 或 `.frequencyRatio`，另一侧的近似换算留给宿主。
+- `PinNote.pitch`、绝对 `scorePitchV2` 的 value 与 `pitchCurveV2` 的锚点 value 都是 `Pitch`；相对 `pitchOffsetV2` 与曲线 handle 的纵向偏移仍是 `Coord`。绝对值的 tick offset 仍是 `Int`。
 - [Pin.lean](<../NeumeCore/SVS/Pin.lean>) & [PinLaws.lean](<../NeumeCore/SVS/PinLaws.lean>)（19 条公开定理）：
   - `Carrier` / `PayloadSchema` / `BaseSchema` / `Descriptor` 覆盖普通意图与 model output；`modelOutputV1` 不含 seed/backend/Pure-FP 等执行身份。
   - `scoreRegionV1` 只钉轨道、音符身份与 `note_tick` 坐标约定；`phonemeCorrespondenceV1` 另检查分组与语音学事实。这两条不是模型输出的通用规则。
   - `canReplace` 双向隔离模型输出，纯乐谱批次无需物化音素。
-  - `lowerPitchV2` 精确平移 offset 并保持 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
+  - `lowerPitchV2` 对 value 泛型，精确平移 offset 并保持任意精确 value；`pinChannelSpec` 接入 C3 `.probe`，合法对齐锚点全量通过，transport 死亡仍一票否决。
 - [Workspace.lean](<../NeumeCore/SVS/Workspace.lean>)：统一 SVS 工程状态 `SvsWorkspace`（音符存于 `Track.elementsById`，Pin 统一为 `EditPatch PinPayload`，永久 ID 复用 `space.seen`，历史为 `History SvsWorkspace SvsCommand`），替代原 `PinLifecycle` / `Gestures` 的平行状态。
 - [PinLifecycle.lean](<../NeumeCore/SVS/PinLifecycle.lean>) & [PinLifecycleLaws.lean](<../NeumeCore/SVS/PinLifecycleLaws.lean>)：
   - 全部 5 种 payload schema 的 `describePayload` 通道隔离、`ensurePhonologyDigest` 声库缺失门禁、`deriveBase` 拒绝 `modelOutputV1` 与 `mountBase` schema 错配拦截。
@@ -155,7 +160,7 @@
 
 ### 11. 可执行检验入口
 
-- [Main.lean](<../Main.lean>)、[TemporalChecks.lean](<../NeumeCore/Checks/TemporalChecks.lean>)、[WarpProviderChecks.lean](<../NeumeCore/Checks/WarpProviderChecks.lean>)、[HistoryChecks.lean](<../NeumeCore/Checks/HistoryChecks.lean>)、[WorkspaceChecks.lean](<../NeumeCore/Checks/WorkspaceChecks.lean>)、[ResolveChecks.lean](<../NeumeCore/Checks/ResolveChecks.lean>)、[SyllableChecks.lean](<../NeumeCore/Checks/SyllableChecks.lean>)、[WindowingChecks.lean](<../NeumeCore/Checks/WindowingChecks.lean>)、[PhonologyRefChecks.lean](<../NeumeCore/Checks/PhonologyRefChecks.lean>)、[PinChecks.lean](<../NeumeCore/Checks/PinChecks.lean>)、[PinLifecycleChecks.lean](<../NeumeCore/Checks/PinLifecycleChecks.lean>)、[OutputChecks.lean](<../NeumeCore/Checks/OutputChecks.lean>)、[RuntimeSpecChecks.lean](<../NeumeCore/Checks/RuntimeSpecChecks.lean>)、[GesturesChecks.lean](<../NeumeCore/Checks/GesturesChecks.lean>)。
+- [Main.lean](<../Main.lean>)、[TemporalChecks.lean](<../NeumeCore/Checks/TemporalChecks.lean>)、[WarpProviderChecks.lean](<../NeumeCore/Checks/WarpProviderChecks.lean>)、[HistoryChecks.lean](<../NeumeCore/Checks/HistoryChecks.lean>)、[WorkspaceChecks.lean](<../NeumeCore/Checks/WorkspaceChecks.lean>)、[ResolveChecks.lean](<../NeumeCore/Checks/ResolveChecks.lean>)、[SyllableChecks.lean](<../NeumeCore/Checks/SyllableChecks.lean>)、[WindowingChecks.lean](<../NeumeCore/Checks/WindowingChecks.lean>)、[PhonologyRefChecks.lean](<../NeumeCore/Checks/PhonologyRefChecks.lean>)、[PitchChecks.lean](<../NeumeCore/Checks/PitchChecks.lean>)、[PinChecks.lean](<../NeumeCore/Checks/PinChecks.lean>)、[PinLifecycleChecks.lean](<../NeumeCore/Checks/PinLifecycleChecks.lean>)、[OutputChecks.lean](<../NeumeCore/Checks/OutputChecks.lean>)、[RuntimeSpecChecks.lean](<../NeumeCore/Checks/RuntimeSpecChecks.lean>)、[GesturesChecks.lean](<../NeumeCore/Checks/GesturesChecks.lean>)。
 
 ---
 

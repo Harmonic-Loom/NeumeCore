@@ -122,8 +122,8 @@ private def contentScope (current : Frames) (pins : List (Binding Unit Unit (Nat
       | _ => inspectScope content current pins fun _ _ => .error ())
 
 def run : IO Unit := do
-  let original : Score := ⟨⟨"note", 0, 480, 60, none, none, false⟩, 1/2⟩
-  let pitch := Binding.mk "note" (PinPayload.scorePitchV2 [(120, 64)]) (0 : Int) "note"
+  let original : Score := ⟨⟨"note", 0, 480, .midi 60, none, none, false⟩, 1/2⟩
+  let pitch := Binding.mk "note" (PinPayload.scorePitchV2 [(120, .midi 64)]) (0 : Int) "note"
   let cached := score.artifactKey original pitch.target pitch.payload
   let r01 ← scoreReview pitch cached { original with framesPerTick := 1/4 }
   check "NB01 tempo invalidates frames, not note ticks"

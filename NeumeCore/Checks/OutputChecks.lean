@@ -526,7 +526,7 @@ def run : IO Unit := do
   let base : SvsWorkspace := Workspace.empty "project" () {}
   let .ok added := Workspace.addTrack base { id := "lead", kind := .vocal, metadata := (), extras := {} }
     | throw (IO.userError "track")
-  let note : PinNote := ⟨"n1", 0, 480, 60, none, none, false⟩
+  let note : PinNote := ⟨"n1", 0, 480, .midi 60, none, none, false⟩
   let batch : TrackBatch PinNote PinLifecycle.PinPayload := ("lead", [.insert "n1" none],
     { elements := [("n1", .upsert (.content note))], spanSnapshot := [("n1", .upsert (0, 480))] })
   let .ok score := Workspace.applyBatches added added.editVersion [batch] | throw (IO.userError "score")

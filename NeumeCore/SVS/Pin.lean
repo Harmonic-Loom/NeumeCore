@@ -1,4 +1,5 @@
 import NeumeCore.SVS.PhonologyRef
+import NeumeCore.SVS.Pitch
 import NeumeCore.Editing.Resolve
 import NeumeCore.Generic.Protocol
 
@@ -70,7 +71,7 @@ structure PinNote where
   id : ElemId
   startTick : Nat
   endTick : Nat
-  pitch : Int
+  pitch : Pitch
   lyric : Option String
   explicitPhonemes : Option (List (String × String))
   melismaFlag : Bool
@@ -121,8 +122,10 @@ def derivePhonemeCorrespondenceV1 (trackId : TrackId) (note : PinNote)
     members := members.map groupFact
     phonologyDigest := phonologyDigest }
 
-/-- `note_tick` 点列降为绝对 tick；value 保持精确 `Coord`，不做浮点近似。 -/
-def lowerPitchV2 (noteStart : Nat) (offsets : List (Int × Coord)) : List (Int × Coord) :=
+/-- `note_tick` 点列降为绝对 tick；value 保持原值，不做浮点近似。
+绝对音高的 value 是 `Pitch`，相对偏移的 value 是 `Coord`，两处共用同一 tick 平移。 -/
+def lowerPitchV2 {Value : Type} (noteStart : Nat) (offsets : List (Int × Value)) :
+    List (Int × Value) :=
   offsets.map fun (offset, value) => ((noteStart : Int) + offset, value)
 
 /-- Neume pin 的 Coconut channel 规约：静态期始终放行给 Neume probe 裁决。 -/

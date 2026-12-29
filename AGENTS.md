@@ -19,8 +19,8 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 ## 1. 30 秒建立信任
 
 ```bash
-lake build            # 299 jobs，0 warning
-lake exe neume_core   # All 675 NeumeCore checks passed
+lake build            # 320 jobs，0 warning
+lake exe neume_core   # All 695 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -130,7 +130,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 675 个场景，在你的实现上必须全部给出同样结果**（用 `--emit-vectors` 导出后回放）。
+判据只有一条：**`*Checks.lean` 里的 695 个场景，在你的实现上必须全部给出同样结果**（用 `--emit-vectors` 导出后回放）。
 
 ## 5. 非目标（不要塞进内核）
 

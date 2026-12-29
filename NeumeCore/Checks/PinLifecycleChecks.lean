@@ -28,7 +28,7 @@ private def mkNote (id : ElemId) (startTick endTick : Nat) (lyric : String)
   { id := id
     startTick := startTick
     endTick := endTick
-    pitch := 60
+    pitch := .midi 60
     lyric := some lyric
     explicitPhonemes := none
     melismaFlag := melisma }
@@ -110,7 +110,7 @@ private def projectPatchStep (track : SvsTrack) (vb pd : Option String) (warp : 
 def run : IO Unit := do
   -- PL01–PL02: describePayload 通道隔离
   let dp1 ← step "NeumeCore.PinLifecycle.describePayload"
-    ((.pitch, .scorePitchV2 [(0, 60)]) : PinChannel × PinPayload)
+    ((.pitch, .scorePitchV2 [(0, .midi 60)]) : PinChannel × PinPayload)
     (fun (ch, pl) => describePayload ch pl)
   let dp2 ← step "NeumeCore.PinLifecycle.describePayload"
     ((.duration, .phonemeDurationV2 [{ segment := ⟨"n1", 0, 0⟩, durationTick := 96 }]) : PinChannel × PinPayload)
@@ -164,13 +164,13 @@ def run : IO Unit := do
 
   -- PL06–PL09: expressible 全 schema 校验
   let ex1 ← step "NeumeCore.PinLifecycle.expressible"
-    (notes, "n1", (.scorePitchV2 [(0, 60), (479, 62)] : PinPayload))
+    (notes, "n1", (.scorePitchV2 [(0, .midi 60), (479, .midi 62)] : PinPayload))
     (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   let ex2 ← step "NeumeCore.PinLifecycle.expressible"
-    (notes, "n1", (.scorePitchV2 [(480, 60)] : PinPayload))
+    (notes, "n1", (.scorePitchV2 [(480, .midi 60)] : PinPayload))
     (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   let ex3 ← step "NeumeCore.PinLifecycle.expressible"
-    (notes, "n1", (.scorePitchV2 [(-1, 60)] : PinPayload))
+    (notes, "n1", (.scorePitchV2 [(-1, .midi 60)] : PinPayload))
     (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   check "PL06 scorePitchV2 checks half-open note span [0, span)"
     (ex1, ex2, ex3)
@@ -181,8 +181,8 @@ def run : IO Unit := do
   let ex7 ← step "NeumeCore.PinLifecycle.expressible"
     (notes, "n1",
       (.pitchCurveV2
-        [{ offsetTick := 0, value := 60, handleRight := some (600, 4) },
-         { offsetTick := 479, value := 62, handleLeft := some (-200, -4) }] : PinPayload))
+        [{ offsetTick := 0, value := .midi 60, handleRight := some (600, 4) },
+         { offsetTick := 479, value := .midi 62, handleLeft := some (-200, -4) }] : PinPayload))
     (fun (ns, nid, pl) => expressible ns npTwo nid pl)
   check "PL07 pitchCurveV2 ignores out-of-range Bezier handles"
     ex7
@@ -232,19 +232,20 @@ def run : IO Unit := do
   let pV2 : ResolvedPin :=
     { patchId := "p1", channel := .pitch, noteId := "n1b"
       descriptor := describe .scorePitchV2, baseDigest := "d"
-      payload := .scorePitchV2 [(-10, 60), (300, 65)] }
+      payload := .scorePitchV2 [(-10, .midi 60), (300, .midi 65)] }
   let cV2 : ResolvedPin :=
     { patchId := "p2", channel := .pitch, noteId := "n1b"
       descriptor := describe .pitchCurveV2, baseDigest := "d"
-      payload := .pitchCurveV2 [{ offsetTick := 10, value := 62, handleRight := some (50, 2) }] }
+      payload := .pitchCurveV2
+        [{ offsetTick := 10, value := .midi 62, handleRight := some (50, 2) }] }
   let lowerP1 ← step "NeumeCore.PinLifecycle.lower" ([pV2], notes)
     (fun (pins, ns) => lower pins ns)
   let lowerC1 ← step "NeumeCore.PinLifecycle.lower" ([cV2], notes)
     (fun (pins, ns) => lower pins ns)
   check "PL13 lower shifts v2 pitch/curve offsets without clamping and preserves handles"
     (lowerP1, lowerC1)
-    (.ok { pitch := [("n1b", .pitchPoints [(470, 60), (780, 65)])], duration := [] },
-      .ok { pitch := [("n1b", .pitchCurve [{ tick := 490, value := 62, handleLeft := none, handleRight := some (50, 2) }])], duration := [] })
+    (.ok { pitch := [("n1b", .pitchPoints [(470, .midi 60), (780, .midi 65)])], duration := [] },
+      .ok { pitch := [("n1b", .pitchCurve [{ tick := 490, value := .midi 62, handleLeft := none, handleRight := some (50, 2) }])], duration := [] })
 
   let dV2Bad : ResolvedPin :=
     { patchId := "d1", channel := .duration, noteId := "n1b"
@@ -256,7 +257,8 @@ def run : IO Unit := do
     lowerBad
     (.error (.segmentRefMismatch "n1b" ⟨"n9", 0, 0⟩))
 
-  let pV2b : ResolvedPin := { pV2 with patchId := "p1b", payload := .scorePitchV2 [(0, 72)] }
+  let pV2b : ResolvedPin :=
+    { pV2 with patchId := "p1b", payload := .scorePitchV2 [(0, .midi 72)] }
   let outPin : ResolvedPin :=
     { patchId := "po", channel := .pitch, noteId := "n1b"
       descriptor := describe .modelOutputV1, baseDigest := "bo"
@@ -269,7 +271,7 @@ def run : IO Unit := do
     (fun (pins, ns) => lower pins ns)
   check "PL15 lower applies later-write-wins for non-output and rejects ambiguous output pins"
     (lowerW1, lowerW2, lowerW3)
-    (.ok { pitch := [("n1b", .pitchPoints [(480, 72)])], duration := [] },
+    (.ok { pitch := [("n1b", .pitchPoints [(480, .midi 72)])], duration := [] },
       .error (.ambiguousOutputPins .pitch "n1b"),
       .error (.ambiguousOutputPins .pitch "n1b"))
 
@@ -284,7 +286,7 @@ def run : IO Unit := do
 
   -- 默认 space 无存活音符，ordinal 锚未对齐
   let deadPatch : SvsPatch :=
-    mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, 60)])
+    mkPatch "dead1" "n1" .pitch "stale" (.scorePitchV2 [(0, .midi 60)])
   let is17a ← step "NeumeCore.PinLifecycle.inspectSupport"
     ("vocal", notes, (none : Option String), (none : Option String),
       { deadPatch with anchorVersion := 99 })
@@ -334,7 +336,7 @@ def run : IO Unit := do
 
   -- PL20–PL22: planRepatch / runRepatch / replacePin 与 History 集成
   let badPitchPatch : SvsPatch :=
-    mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, 60)])
+    mkPatch "badp" "n1" .pitch "stale" (.scorePitchV2 [(999, .midi 60)])
   let hBad := mkHistory [badPitchPatch]
   let rr20 ← step "NeumeCore.PinLifecycle.runRepatch"
     (hBad, "vocal", (none : Option String), (none : Option String),
@@ -362,9 +364,9 @@ def run : IO Unit := do
       true))
 
   let initialPitchPatch : SvsPatch :=
-    mkPatch "lp1" "n1" .pitch "old" (.scorePitchV2 [(0, 60)])
+    mkPatch "lp1" "n1" .pitch "old" (.scorePitchV2 [(0, .midi 60)])
   let hRep := mkHistory [initialPitchPatch]
-  let v2NewPayload := PinPayload.scorePitchV2 [(0, 64)]
+  let v2NewPayload := PinPayload.scorePitchV2 [(0, .midi 64)]
   let rp22 ← step "NeumeCore.PinLifecycle.replacePin"
     (hRep, "vocal", (none : Option String), (none : Option String), "lp1", "vp2",
       v2NewPayload, some (0 : NodeId))
@@ -452,7 +454,8 @@ def run : IO Unit := do
   let pi30b ← projectIntentStep slower notes "n1b" relative "none"
   check "PL30 local ticks shift to different exact frames without retuning"
     (pi30a.toOption, pi30b.toOption)
-    (some [.point .pitchOffset 55 (-2)], some [.point .pitchOffset 60 (-2)])
+    (some [.point .pitchOffset 55 (.offset (-2))],
+      some [.point .pitchOffset 60 (.offset (-2))])
   let duration := PinPayload.phonemeDurationV2 [⟨⟨"n1", 0, 0⟩, 96⟩]
   let pi31 ← projectIntentStep slower notes "n1" duration "432"
   check "PL31 duration across tempo boundary uses both endpoints"

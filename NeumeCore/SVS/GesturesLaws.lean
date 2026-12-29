@@ -36,7 +36,7 @@ theorem splitNote_right_child_joins_group
 theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
     (digest : PinBase → String) (trackId : TrackId) (note : PinNote)
     (newId : ElemId) (atTick : Nat) (np : NotePhonemes Ph)
-    (patch : SvsPatch) (values : List (Int × Coord))
+    (patch : SvsPatch) (values : List (Int × Pitch))
     (extras : SvsExtras := {})
     (_hlt1 : note.startTick < atTick) (_hlt2 : atTick < note.endTick)
     (_hne : note.id ≠ newId)
