@@ -19,8 +19,8 @@ NeumeCore 是歌声合成（SVS）编辑器编辑语义的**可执行规格**。
 ## 1. 30 秒建立信任
 
 ```bash
-lake build            # 320 jobs，0 warning
-lake exe neume_core   # All 695 NeumeCore checks passed
+lake build            # 359 jobs，0 warning
+lake exe neume_core   # All 721 NeumeCore checks passed
 ```
 
 - **零外部依赖**：不使用 Mathlib，不需要 `lake update` 之外的任何网络动作。
@@ -42,7 +42,7 @@ lake exe neume_core   # All 695 NeumeCore checks passed
 | **L2 宿主接口** | `WarpProvider.lean` | `tick` 与 `frame` 两套坐标系如何互相穿越而不漂移？ |
 | **L3 编辑历史** | `History.lean`、`Track.lean`、`Workspace.lean`、`Command.lean`、`Resolve.lean`、`OperationArchive.lean`、`Annotation.lean` | 撤销树如何分叉与压缩？检查为什么分两阶段？归档与标注如何重访历史？ |
 | **L4 语音学** | `Syllable.lean`、`Windowing.lean`、`PhonologyRef.lean` | melisma 组如何派生？窗口如何切？音素引用为何能跨编辑存活？ |
-| **L5 干预与输出** | `SVS/Workspace.lean`、`Pin.lean`、`PinLifecycle.lean`、`PinTransfer.lean`、`OutputCore.lean`、`OutputPipeline.lean`、`Output.lean` | 统一 `SvsWorkspace` 如何组织音符与 pin？pin 的身份底料由什么决定？输出干预如何投影、合并与隔离？ |
+| **L5 干预与输出** | `SVS/Workspace.lean`、`Pin.lean`、`PinTypes.lean`、`PinLifecycle.lean`、`PinTransfer.lean`、`OutputCore.lean`、`OutputPipeline.lean`、`Output.lean` | 统一 `SvsWorkspace` 如何组织音符与 pin？曲线通道如何通过 `SvsCurveSpec` 注册表扩展？模型阶段如何通过 `OutputStageSpec` 与 `ModelStage` 列表组合？ |
 | **L6 运行时与手势** | `RuntimeSpec.lean`、`Gestures.lean` | 渲染任务有哪些状态？手势如何编译为标准命令且保持可撤销？ |
 
 依赖是**单向**的：L0 → L1 → L2 → … → L6。逆序引用（例如在 `Coord.lean` 里 import `Pin.lean`）视为设计错误。
@@ -52,6 +52,15 @@ lake exe neume_core   # All 695 NeumeCore checks passed
 `Generic/Anchor` 现在承载版本化捕获描述、运行时闭包、有序证据组合与强制门禁；SVS 的
 `scoreRegionV1`/`phonemeCorrespondenceV1`/`modelOutputBaseV1` 是它的首批实例，二维盲测实例见
 `Instances/GridAnchor`，协议与实例边界见 [锚点架构](docs/GENERIC_ARCHITECTURE.md)。
+`PinChannel`、`OutputChannel`、`PayloadSchema`、`BaseSchema` 都是字符串别名而非闭合枚举：
+曲线/Pin 通道规则以 `Instances/PitchCurve.lean`（绝对音高 `pitchSpec` 与偏移 `pitchOffsetSpec`）、
+`Instances/DurationCurve.lean`（`durationSpec`）的 `SvsCurveSpec` 形式注册进 `defaultCurveChannels`，
+调用方可向 `PinLifecycle` 各入口的 `channels` 参数传自定义注册表；`Instances/ScalarCurve.lean`
+提供基于 `TaggedCurve Int Coord` 统一信封的标量曲线实例工厂（`energy`/`breath`/`vibrato` 示例）。
+模型输出阶段由 `OutputStageSpec`（投影/校验/写回/特征容差/上游阻断回调）和 `ModelStage` 列表驱动，
+`runModelStages` 走 `Generic.runChain`（非首阶段失败保留上游投影并停止后续阶段），默认
+`Duration → Pitch` 的 `runPipeline` 与默认两阶段 `runModelStages` 等价（`OutputStageChainLaws`）。
+
 本体状态指被建模的发声主体内部状态，不等同于编辑工程状态。当前主体示例仅为离散资源模型。
 
 源码位置：L0–L1 在 `NeumeCore/Temporal/`，L2–L3 在 `NeumeCore/Editing/`，
@@ -130,7 +139,7 @@ Patch ID 以 Track 为作用域；同轨必须唯一且永不复用，坟场排�
 | 稳定插入排序 | 任何稳定排序；不稳定的排序会破坏 `PhonologyRef` 的成员序 |
 | 模块切分 | 可以合并小模块，但**依赖方向**不能反转 |
 
-判据只有一条：**`*Checks.lean` 里的 695 个场景，在你的实现上必须全部给出同样结果**（用 `--emit-vectors` 导出后回放）。
+判据只有一条：**`*Checks.lean` 里的 721 个场景，在你的实现上必须全部给出同样结果**（用 `--emit-vectors` 导出后回放）。
 
 ## 5. 非目标（不要塞进内核）
 

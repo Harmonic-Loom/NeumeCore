@@ -83,7 +83,7 @@ SVS 领域最贵的成本不是算力，是**同一个东西在不同层被叫�
 | --- | --- | --- | --- |
 | 干预载体 | `patch` | 用户干预的数据（payload） | 不是 pin |
 | 干预身份 | `pin` | 底料 + payload 的绑定 | 不是 patch 的包装 |
-| 通道 | `channel` | patch 的分类维度（音高 / 时长 / 输出…） | 不是传输通道 |
+| 通道 | `channel` | 字符串标签；曲线/Pin 通道经 `SvsCurveSpec` 注册表分派，模型输出阶段经 `OutputStageSpec` 注册表分派（内置音高、时长只是默认实例） | 不是闭合枚举，也不是传输通道 |
 | 底料 | `base` | 决定身份是否成立的输入事实集合 | 不是状态快照 |
 | 底料签名 | `baseDigest` / `digest` | 底料的摘要 | 不是 payload 的摘要 |
 | 挂载 | `mount` | 把 pin 绑到轨道上 | 会校验 schema 错配 |

@@ -149,7 +149,7 @@ def run : IO Unit := do
     (.ok (), [], .error (.pitchOffsetOutOfRange "n1" 300 240))
 
   let coDigest :=
-    match deriveBase "lead" (fetchTrack leadWs "lead").notes none (some "ph/1") "n1" (describe .phonemeDurationV2) with
+    match deriveBase "lead" (fetchTrack leadWs "lead").notes none (some "ph/1") "n1" phonemeDurationDescriptor with
     | .ok b => testDigest b
     | .error _ => ""
   let durPatch : SvsPatch :=
@@ -220,7 +220,8 @@ def run : IO Unit := do
   let resolvedAfterOutMerge : List ResolvedPin :=
     mergedOutTrack.patches.map fun p =>
       { patchId := p.pid, channel := p.pinChannel, noteId := p.noteId
-        descriptor := describe p.payload.schema, baseDigest := p.baseDigest, payload := p.payload }
+        descriptor := (describe p.payload.schema).getD modelOutputDescriptor
+        baseDigest := p.baseDigest, payload := p.payload }
   let g09 ← step "NeumeCore.PinLifecycle.lower"
     (resolvedAfterOutMerge, mergedOutTrack.notes)
     (fun (pins, notes) => lower pins notes)

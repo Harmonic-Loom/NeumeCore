@@ -78,7 +78,17 @@ inductive OutputRepatchStatus where
 def hasDurationEntry (entries : List OutputEntry) : Bool :=
   entries.any (fun e => e.channel == .duration)
 
-def extractPacketRegions (packet : OutputPacket)
+/-- 按阶段 spec 声明的 `upstreamBlockers` 判断某通道当前是否被上游冲突阻断。 -/
+def isChannelBlocked (channel : OutputChannel) (entries : List OutputEntry)
+    (stages : List (OutputStageSpec PacketValues OutputPayload) := defaultOutputStages) : Bool :=
+  match lookupStageSpec stages channel with
+  | some spec =>
+      spec.upstreamBlockers.any fun dep =>
+        entries.any fun entry => entry.channel == dep
+  | none => false
+
+def extractPacketRegionsWith (stages : List (OutputStageSpec PacketValues OutputPayload))
+    (packet : OutputPacket)
     (acc : List ((ElemId × OutputChannel) × ExtractedRegion)) :
     List ((ElemId × OutputChannel) × ExtractedRegion) :=
   packet.projections.foldl
@@ -87,15 +97,22 @@ def extractPacketRegions (packet : OutputPacket)
         (fun innerAcc (noteId, res) =>
           match res with
           | .ok proj =>
-              let blocked := ch == .pitch && hasDurationEntry packet.entries
+              let blocked := isChannelBlocked ch packet.entries stages
               putAssoc innerAcc (noteId, ch) { projection := proj, blocked := blocked }
           | .error _ => innerAcc)
         regAcc)
     acc
 
-/-- 严格对照 `OutputEditor.extract/1`：从各乐句输出 packet 汇总 `(noteId, channel)` 投影与阻断标记。 -/
-def extractFromPackets (packets : List OutputPacket) : ExtractedOutput :=
-  { regions := packets.foldl (fun acc pkt => extractPacketRegions pkt acc) []
+def extractPacketRegions (packet : OutputPacket)
+    (acc : List ((ElemId × OutputChannel) × ExtractedRegion)) :
+    List ((ElemId × OutputChannel) × ExtractedRegion) :=
+  extractPacketRegionsWith defaultOutputStages packet acc
+
+/-- 从各乐句输出 packet 汇总 `(noteId, channel)` 投影与按 spec 声明计算的上游阻断标记。 -/
+def extractFromPackets (packets : List OutputPacket)
+    (stages : List (OutputStageSpec PacketValues OutputPayload) := defaultOutputStages) :
+    ExtractedOutput :=
+  { regions := packets.foldl (fun acc pkt => extractPacketRegionsWith stages pkt acc) []
     entries := packets.flatMap (fun pkt => pkt.entries) }
 
 /-- 严格对照 `OutputEditor.projection/3`：被上游 duration 冲突阻断的 pitch 区域禁止写入/重挂。 -/
@@ -119,16 +136,17 @@ def sameSlot (noteId : ElemId) (channel : OutputChannel) (p : SlotPatch) : Bool 
 def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
     (newPatchId : String) (noteId : ElemId) (channel : OutputChannel)
     (payload : OutputPayload) (proj : OutputProjection) (expected : Option String := none)
-    (tolerance : Option Coord := none) :
+    (tolerance : Option Coord := none)
+    (stages : List (OutputStageSpec PacketValues OutputPayload) := defaultOutputStages) :
     Except OutputEditorError (List SlotPatch) :=
   let observed := digest proj.base
-  match checkOutput channel payload proj (expected.getD observed) observed with
+  match checkOutputWith stages channel payload proj (expected.getD observed) observed with
   | .error .baseChanged => .error .outputContextChanged
   | .error reason => .error (.invalidPayload reason)
   | .ok () =>
       let existing := patches.filter (sameSlot noteId channel)
       if existing.all (fun p => isOutputSchema p.schema) then
-        if tolerance.any (fun value => channel != .pitch || !acceptsFrames proj.base proj.base value) then
+        if tolerance.any (fun value => !supportsFeature channel proj.base value stages) then
           .error .invalidFeature
         else
           let kept := patches.filter (fun p => !sameSlot noteId channel p)
@@ -145,22 +163,21 @@ def putProjection (digest : OutputBase → String) (patches : List SlotPatch)
       else
         .error .ordinaryPinRequiresExplicitRemoval
 
-/-- 严格对照 `OutputEditor.put/5`：先查未阻断区域，再校验 `expectedDigest` 防陈旧上下文，最后落库。 -/
+/-- 先查未阻断区域，再校验 `expectedDigest` 防陈旧上下文，最后落库。 -/
 def outputPut (digest : OutputBase → String) (extracted : ExtractedOutput)
     (patches : List SlotPatch) (newPatchId : String) (noteId : ElemId)
-    (channel : OutputChannel) (payload : OutputPayload) (expectedDigest : String) (tolerance : Option Coord := none) :
+    (channel : OutputChannel) (payload : OutputPayload) (expectedDigest : String) (tolerance : Option Coord := none)
+    (stages : List (OutputStageSpec PacketValues OutputPayload) := defaultOutputStages) :
     Except OutputEditorError (List SlotPatch) :=
   match fetchRegion extracted noteId channel with
   | .error err => .error err
   | .ok proj =>
-      putProjection digest patches newPatchId noteId channel payload proj (some expectedDigest) tolerance
+      putProjection digest patches newPatchId noteId channel payload proj (some expectedDigest) tolerance stages
 
-/-- 严格对照 `OutputEditor.repatch/2`：
-- 未找到目标输出 pin 返回 `.error (.outputPinNotFound patchId)`；
-- 区域不可用或被上游阻断返回对应 `.error`；
-- 区域可用但 `putProjection` 失败（如预算变化）时降级返回 `.ok (patches, .degraded reason)`，原 patch 列表保持不变。 -/
+/-- 未找到返回 `outputPinNotFound`；区域不可用或被上游阻断原样报错；阶段写入失败降级保留原 patch。 -/
 def outputRepatch (digest : OutputBase → String) (extracted : ExtractedOutput)
-    (patches : List SlotPatch) (patchId newPatchId : String) :
+    (patches : List SlotPatch) (patchId newPatchId : String)
+    (stages : List (OutputStageSpec PacketValues OutputPayload) := defaultOutputStages) :
     Except OutputEditorError (List SlotPatch × OutputRepatchStatus) :=
   match patches.find? (fun p => p.id == patchId) with
   | none => .error (.outputPinNotFound patchId)
@@ -170,7 +187,7 @@ def outputRepatch (digest : OutputBase → String) (extracted : ExtractedOutput)
           match fetchRegion extracted patch.noteId patch.channel with
           | .error err => .error err
           | .ok proj =>
-              match putProjection digest patches newPatchId patch.noteId patch.channel payload proj none (patch.feature.map Prod.snd) with
+              match putProjection digest patches newPatchId patch.noteId patch.channel payload proj none (patch.feature.map Prod.snd) stages with
               | .ok nextPatches => .ok (nextPatches, .repatched)
               | .error reason => .ok (patches, .degraded reason)
       | _, _ => .error (.outputPinNotFound patchId)

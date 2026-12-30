@@ -25,6 +25,9 @@ Generic/Artifact.lean                 候选产物与已验证产物、验证门
 Generic/StageGraph.lean               多阶段链（含独立 Result 节点）与事实投影计算视图
 Generic/StageGraphLaws.lean           链式 DAG 与顺序语义等价、前缀事实保持
 Generic/CheckEngine.lean              与 Workspace 解耦的两阶段检查引擎
+Generic/Curve.lean / CurveLaws         任意键值通用曲线、容差合并与键校验
+Generic/CurveChannel.lean / *Laws      字符串 id 的曲线通道注册表、按通道分桶合并与隔离证明
+Generic/CascadeChain.lean / *Laws      任意 N 阶段链执行骨架与下游失败停止/上游保留规则
 Generic/ContentCache.lean             内容寻址 BlobRef / StepKey / CacheState 与 dehydrate/hydrate/cachedRun
 Generic/ContentCacheLaws.lean         缓存新鲜性等价、二次命中、上游复用与缺失吵闹重算
 Generic/Anchor.lean                   版本化捕获描述、纯解析、运行时闭包、有序条件与强制门禁
@@ -287,6 +290,6 @@ SVS 的解释器 key 由载荷的底料 schema 唯一确定，`anchorVersion` �
 
 6E：`realize_blocked` 保证未匹配时原样返回证据；匹配后由 `realize_success` 和 `realize_rejected` 分别约束成功结果与拒绝位置、原因。自动求值不产生历史命令；显式重挂仍由领域准备并提交。
 
-当前工程为 521 条公开定理，全部检查合计 695 项。
+当前工程为 575 条公开定理，全部检查合计 721 项。
 新增定理及实现结构中的证明经过 `#print axioms` 审计，只使用 Lean 标准公理，
 不使用 `sorry`、`admit` 或自定义 `axiom`。

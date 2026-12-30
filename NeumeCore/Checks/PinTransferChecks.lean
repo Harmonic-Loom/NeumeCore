@@ -619,7 +619,7 @@ def run : IO Unit := do
     (failed m33 .invalidTolerance && failed s33 (.staleBase "copy"))
   let signature := fun (base : PinBase) => reprStr base
   let duration := fun (name note : String) (ticks : Int) => do
-    let base ← deriveBase "lead" (SvsTrack.notes track) none (some "dict") note (describe .phonemeDurationV2)
+    let base ← deriveBase "lead" (SvsTrack.notes track) none (some "dict") note phonemeDurationDescriptor
     return EditPatch.mkSvs name "lead" note .duration (signature base)
       (.phonemeDurationV2 [⟨⟨note, 0, 0⟩, ticks⟩]) track.space.version
   let original ← requireOk (duration "dur" "a" 96)

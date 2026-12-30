@@ -255,6 +255,15 @@ structure OutputProducer where
 
 **验例**：`Output` 36（`D05l`/`D05m`/`D05af` 等）。
 
+**泛化入口**：`ModelStage`（`channel : String`、`run`、`emptyValues`）列表通过 `runModelStages` 交给
+`Generic.runChain` 执行，每阶段的 pin 由 `pinsByChannel` 提供、阶段投影/校验/写回由 `stages` 参数中的
+`OutputStageSpec` 提供。规则对任意有序列表一致：首阶段失败返回 `.error`；非首阶段 `s` 失败保留上游
+已合并投影，写入 `s` 通道的 `.modelFailed` 条目并置 `available := false`、执行 `s` 阶段 `merge`，随后停止
+不再调用后续阶段生产者。默认 `runPipeline` 对应两元素 `defaultModelStages` 列表，它与
+`runModelStages` 的等价性由 `Instances/OutputStageChainLaws.runModelStages_default_eq_runPipeline` 证明。`OutputStageSpec` 也是
+宿主扩展接口：投影、校验、写回、特征容差（`featureAccepts`/`validateFeature`）与 `upstreamBlockers`
+均由实例回调提供，未注册通道在投影或校验时返回 `.unknownChannel` 标签错误。
+
 ## HC-08 RenderContext.frameWarp
 
 **内核形状**（`NeumeCore/SVS/OutputCore.lean`）：
@@ -406,6 +415,12 @@ structure CheckPipeline (Resolved Value Issue LowerError : Type) where
   全空才 `passed value`。不短路/不重排/不去重的义务由 `CheckPipelineLaws` 命题给出。
 - 这些回调都必须纯且确定；同一输入得到同一输出。领域 channel 注册表
   （`lyric`、`pitch`、`fanout`、`probe_pin`、`broken` 等）是宿主扩展，不由内核写死。
+- Pin/曲线通道同理走 `Generic/CurveChannel.lean` 的 `Spec` 注册表（SVS 实例为 `SvsCurveSpec`，见
+  `Instances/PitchCurve.lean`、`Instances/DurationCurve.lean`、`Instances/ScalarCurve.lean`）：
+  通道 `id` 是字符串，重复 `id` 报 `duplicateChannel`、未注册报 `unknownChannel`、无匹配载荷报
+  `unsupportedPayload`；每个实例自带 `describe`、`deriveBase`、`expressible`、`redirect`、`lower`、
+  `mergeBucket`、`projectFrames` 回调，内核 `PinLifecycle` 不硬编码列举具体通道或 payload 构造子。
+  `PinTransfer` 的点列移植另用 `codecs : List PointKind.Codec` 注册编解码器。
 
 **验例**：`Resolve` 22、`PinLifecycle` 33、`Output` 36。
 

@@ -63,14 +63,14 @@ def fixtures : List String := ["freshDigest", "testProjection", "testTarget"]
 
 def run : IO Unit := do
   vec "D04a offset descriptor" "NeumeCore.describe" ((.pitchOffsetV2) : PayloadSchema) describe
-    ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩
+    (some ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩)
   vec "D04b score pitch v2 descriptor" "NeumeCore.describe" ((.scorePitchV2) : PayloadSchema) describe
-    ⟨.scorePitchV2, .scoreRegionV1, .score⟩
+    (some ⟨.scorePitchV2, .scoreRegionV1, .score⟩)
   vec "D04c phoneme duration v2 descriptor" "NeumeCore.describe" ((.phonemeDurationV2) : PayloadSchema) describe
-    ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩
+    (some ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩)
   vec "D04d model output descriptor carries no runtime identity" "NeumeCore.describe"
     ((.modelOutputV1) : PayloadSchema) describe
-    ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩
+    (some ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩)
 
   let scoreBase := deriveScoreRegionV1 "track" noteA
   vec "D04e score base ignores lyric and explicit phonemes" "NeumeCore.deriveScoreRegionV1"

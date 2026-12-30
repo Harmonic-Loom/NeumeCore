@@ -43,10 +43,12 @@ NeumeCore 最初是一个更大工程内部的验证物：那是一个真实的�
 | `Neume.Windowing` | `Windowing.lean` | `RestSplit3Beats` 分窗与缓存等价 |
 | `Neume.Phonology.Ref` | `PhonologyRef.lean` | 稳定音素引用 |
 | `Neume.Pin.*`（carrier / descriptor / schema） | `Pin.lean` | 干预身份与底料 |
-| `Neume.Channels`、`Neume.Identity`、`Neume.Pin.Lower` | `PinLifecycle.lean` | 挂载、裁决、重挂、降级 |
-| `Neume.Output`、`Neume.OutputPipeline`、`Neume.OutputEditor` | `Output.lean` | 模型输出干预与级联 |
+| `Neume.Channels`、`Neume.Identity`、`Neume.Pin.Lower` | `PinTypes.lean`、`PinLifecycle.lean`、`Instances/PitchCurve.lean`、`Instances/DurationCurve.lean` | 挂载、裁决、重挂、降级；通道实例以 `SvsCurveSpec` 注册 |
+| `Neume.Output`、`Neume.OutputPipeline`、`Neume.OutputEditor` | `OutputCore.lean`、`OutputPipeline.lean`、`Output.lean` | 模型输出干预与级联；阶段由 `OutputStageSpec` 与 `ModelStage` 列表配置 |
 | `Neume.RenderJob`、`Neume.MixPipeline`、`Neume.Editor.update_globals/2` | `RuntimeSpec.lean` | 渲染任务、混音路由、全局旋钮 |
 | `Neume.Editor.split_note/4`、`merge_notes/2`、`drag_note_across_tracks/7` | `Gestures.lean` | 复合手势与降级联动 |
+
+上游 `Neume` 实现把 `:pitch`、`:duration` 两通道和 `Duration → Pitch` 两阶段级联作为内置分派。本仓库早期导入时沿用了闭合枚举；现在生命周期与输出引擎已改为字符串注册表分派，上游这两组固定通道只作为默认实例列表存在，不再是内核类型限制。
 
 ## 有意没有搬过来的东西
 

@@ -60,13 +60,15 @@ theorem splitNote_scorePitchV2_in_bounds_survives {Ph : Type}
     rw [hpay, expressible_scorePitchV2_iff]
     exact ⟨left, hfind, hoff⟩
   have hadj : adjudicateOne digest trackId notesAfter none none patch extras = none := by
-    have hdesc : describePayload .pitch patch.payload = .ok (describe .scorePitchV2) := by
-      simp [hpay, describePayload]
-    have hbase : deriveBase trackId notesAfter none none patch.noteId (describe .scorePitchV2) =
+    have hdesc : describePayload .pitch patch.payload = .ok scorePitchDescriptor := by
+      rw [hpay]
+      rfl
+    have hbase : deriveBase trackId notesAfter none none patch.noteId scorePitchDescriptor =
         .ok (.scoreRegionV1 (deriveScoreRegionV1 trackId left)) := by
-      simp [deriveBase, describe, hfind, left, deriveScoreRegionV1]
+      simp [deriveBase, deriveBaseWith, defaultBaseProviders, scorePitchDescriptor, lookupAssoc,
+        hfind, left, deriveScoreRegionV1]
     have hleg := inspectSupport_eq_structural digest trackId notesAfter none none patch .pitch
-      (describe .scorePitchV2) (.scoreRegionV1 (deriveScoreRegionV1 trackId left))
+      scorePitchDescriptor (.scoreRegionV1 (deriveScoreRegionV1 trackId left))
       hver hch hdesc (Or.inl rfl) hbase
     simp [adjudicateOne, PinPayload.isModelOutput, hpay, hsem, hleg,
       Generic.PinBinding.inspectAligned, Generic.Intervention.onMatch,
@@ -99,11 +101,18 @@ theorem splitNote_correspondence_triggers_conflict
       issue.reason = .baseChanged := by
   intro left right notesAfter
   have hchEq : patch.pinChannel = .duration := by simp [EditPatch.pinChannel, hch]
-  have hdesc : describePayload .duration patch.payload = .ok (describe .phonemeDurationV2) := by
-    cases hp : patch.payload <;> simp [hp, PinPayload.schema] at hpay
-    simp [describePayload]
+  obtain ⟨dvals, hdur⟩ : ∃ v, patch.payload = .phonemeDurationV2 v := by
+    cases hpl : patch.payload <;> rw [hpl, PinPayload.schema] at hpay
+    · exact absurd hpay (by decide)
+    · exact absurd hpay (by decide)
+    · exact absurd hpay (by decide)
+    · exact ⟨_, rfl⟩
+    · exact absurd hpay (by decide)
+  have hdesc : describePayload .duration patch.payload = .ok phonemeDurationDescriptor := by
+    rw [hdur]
+    rfl
   have hnotOut : patch.payload.isModelOutput = false := by
-    cases hp : patch.payload <;> simp [hp, PinPayload.schema] at hpay
+    rw [hdur]
     rfl
   have hsort : sortPinNotes notesAfter = [left, right] := by
     change insertPinNote left (insertPinNote right []) = [left, right]
@@ -127,11 +136,13 @@ theorem splitNote_correspondence_triggers_conflict
        { id := newId, headId := note.id, memberIndex := 1, isContinuation := true }] := by
     simp [hmem, membersOfUnit, sortByMember, insertByMember]
   have hbase :
-      deriveBase trackId notesAfter none (some phDigest) patch.noteId (describe .phonemeDurationV2) =
+      deriveBase trackId notesAfter none (some phDigest) patch.noteId phonemeDurationDescriptor =
         .ok (.phonemeCorrespondenceV1
           (derivePhonemeCorrespondenceV1 trackId left
             ⟨note.id, note.id, 0, false⟩ [left, right] (some phDigest))) := by
-    simp [deriveBase, describe, ensurePhonologyDigest, hpin, hfindL, hfindM, hmems, hfindR]
+    simp [deriveBase, deriveBaseWith, defaultBaseProviders, phonemeDurationDescriptor, lookupAssoc,
+      BaseSchema.scoreRegionV1, BaseSchema.phonemeCorrespondenceV1,
+      ensurePhonologyDigest, hpin, hfindL, hfindM, hmems, hfindR]
   have hdiffLen :
       (derivePhonemeCorrespondenceV1 trackId left ⟨note.id, note.id, 0, false⟩ [left, right] (some phDigest)).members.length ≠
       (derivePhonemeCorrespondenceV1 trackId note ⟨note.id, note.id, 0, false⟩ [note] (some phDigest)).members.length := by
@@ -154,7 +165,7 @@ theorem splitNote_correspondence_triggers_conflict
       reason := .baseChanged }
   refine ⟨issue, ?_, rfl⟩
   have hleg := inspectSupport_eq_structural digest trackId notesAfter none (some phDigest) patch .duration
-    (describe .phonemeDurationV2)
+    phonemeDurationDescriptor
     (.phonemeCorrespondenceV1
       (derivePhonemeCorrespondenceV1 trackId left ⟨note.id, note.id, 0, false⟩ [left, right]
         (some phDigest)))
@@ -220,17 +231,25 @@ theorem mergeNotes_relocated_scoreRegion_triggers_conflict
       digest (.scoreRegionV1 s1) ≠ digest (.scoreRegionV1 s2)) :
     ∃ issue, adjudicateOne digest trackId notesAfter none none patch extras = some issue ∧
       issue.reason = .baseChanged := by
+  have hshape : (∃ v, patch.payload = .scorePitchV2 v) ∨ (∃ v, patch.payload = .pitchCurveV2 v) := by
+    rcases hpay with hp | hp <;> cases hpl : patch.payload <;> rw [hpl, PinPayload.schema] at hp <;>
+      first | exact Or.inl ⟨_, rfl⟩ | exact Or.inr ⟨_, rfl⟩ | exact absurd hp (by decide)
   have hnotOut : patch.payload.isModelOutput = false := by
-    rcases hpay with hp | hp <;> cases hpl : patch.payload <;> simp [hpl, PinPayload.schema] at hp <;> rfl
+    rcases hshape with ⟨v, hpl⟩ | ⟨v, hpl⟩ <;> rw [hpl] <;> rfl
   have hdesc : ∃ desc, describePayload .pitch patch.payload = .ok desc ∧ desc.baseSchema = .scoreRegionV1 := by
-    rcases hpay with hp | hp <;> cases hpl : patch.payload <;> simp [hpl, PinPayload.schema] at hp
-    · exact ⟨describe .scorePitchV2, by simp [describePayload], rfl⟩
-    · exact ⟨describe .pitchCurveV2, by simp [describePayload], rfl⟩
+    rcases hshape with ⟨v, hpl⟩ | ⟨v, hpl⟩
+    · rw [hpl]
+      exact ⟨scorePitchDescriptor, rfl, rfl⟩
+    · rw [hpl]
+      exact ⟨pitchCurveDescriptor, rfl, rfl⟩
   rcases hdesc with ⟨desc, hdescOk, hbaseSchema⟩
   have hbase :
       deriveBase trackId notesAfter none none patch.noteId desc =
         .ok (.scoreRegionV1 (deriveScoreRegionV1 trackId intoNote)) := by
-    simp [deriveBase, hbaseSchema, hreloc, hfound]
+    rw [deriveBase_congr trackId notesAfter none none patch.noteId
+      (show desc.baseSchema = scorePitchDescriptor.baseSchema from hbaseSchema)]
+    simp [deriveBase, deriveBaseWith, defaultBaseProviders, scorePitchDescriptor, lookupAssoc,
+      BaseSchema.scoreRegionV1, hreloc, hfound, deriveScoreRegionV1]
   have hneq :
       digest (.scoreRegionV1 (deriveScoreRegionV1 trackId intoNote)) ≠ patch.baseDigest := by
     rw [hdig]
@@ -260,11 +279,11 @@ theorem mergeNotes_relocated_output_collision_triggers_ambiguous
     (hch : p1.pinChannel = p2.pinChannel)
     (r1 r2 : ResolvedPin)
     (hr1 : r1 = { patchId := p1.pid, channel := p1.pinChannel, noteId := into,
-                  descriptor := describe p1.payload.schema, baseDigest := p1.baseDigest,
-                  payload := p1.payload })
+                  descriptor := (describe p1.payload.schema).getD modelOutputDescriptor,
+                  baseDigest := p1.baseDigest, payload := p1.payload })
     (hr2 : r2 = { patchId := p2.pid, channel := p2.pinChannel, noteId := into,
-                  descriptor := describe p2.payload.schema, baseDigest := p2.baseDigest,
-                  payload := p2.payload })
+                  descriptor := (describe p2.payload.schema).getD modelOutputDescriptor,
+                  baseDigest := p2.baseDigest, payload := p2.payload })
     (hl1 : lowerOne notes (membershipsOf notes) r1 = .ok l1)
     (hl2 : lowerOne notes (membershipsOf notes) r2 = .ok l2)
     (hlOut : l1.isModelOutput = true ∨ l2.isModelOutput = true) :

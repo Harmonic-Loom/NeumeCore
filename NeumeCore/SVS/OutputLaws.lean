@@ -61,7 +61,7 @@ theorem lookupAssoc_putAssoc_ne {κ α : Type} [DecidableEq κ]
 theorem project_empty_unavailable (packet : OutputPacket) (noteId : ElemId)
     (hempty : packet.segments.filter (fun seg => seg.noteId == some noteId) = []) :
     project packet noteId = .error (.outputRegionUnavailable noteId) := by
-  simp [project, hempty]
+  simp [project, projectWith, hempty]
 
 /-- 投影是纯函数：同一 packet 与 noteId 重复投影严格相等。 -/
 theorem project_deterministic (packet : OutputPacket) (noteId : ElemId) :
@@ -86,16 +86,21 @@ theorem project_duration_values_length (packet : OutputPacket) (noteId : ElemId)
     (hproj : project packet noteId = .ok proj) :
     ∃ vals, proj.values = .duration vals ∧
       vals.length = (packet.segments.filter (fun seg => seg.noteId == some noteId)).length := by
-  unfold project at hproj
+  simp only [project, projectWith] at hproj
   cases hfilt : packet.segments.filter (fun seg => seg.noteId == some noteId) with
   | nil =>
       rw [hfilt] at hproj
       cases hproj
   | cons seg rest =>
       rw [hfilt] at hproj
+      simp only [bind, Except.bind, pure, Except.pure] at hproj
+      dsimp only [projectValuesWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+        projectDurationValues] at hproj
+      rw [hch, hvals] at hproj
+      simp only [List.find?, beq_self_eq_true] at hproj
       cases hproj
       refine ⟨durationValuesAt durs (matchingIndicesAux noteId 0 packet.segments), ?_, ?_⟩
-      · simp [projectValues, hch, hvals]
+      · rfl
       · simp [durationValuesAt, matchingIndicesAux_length, hfilt]
 
 /-- 帧轴偏移（例如 `drag_note` 引起乐句平移）严格改变 `OutputBase.startFrame` 与 `endFrame`。 -/
@@ -105,7 +110,7 @@ theorem project_detects_frame_shift (packet : OutputPacket) (noteId : ElemId)
     (hold : project packet noteId = .ok projOld)
     (hnew : project { packet with frameOffset := newOffset } noteId = .ok projNew) :
     projOld.base ≠ projNew.base := by
-  unfold project at hold hnew
+  simp only [project, projectWith] at hold hnew
   cases hfilt : packet.segments.filter (fun seg => seg.noteId == some noteId) with
   | nil =>
       rw [hfilt] at hold
@@ -113,20 +118,28 @@ theorem project_detects_frame_shift (packet : OutputPacket) (noteId : ElemId)
   | cons seg rest =>
       rw [hfilt] at hold
       simp only [hfilt] at hnew
-      cases hold
-      cases hnew
-      intro heq
-      have hstart := congrArg OutputBase.startFrame heq
-      dsimp only at hstart
-      omega
+      simp only [bind, Except.bind] at hold hnew
+      split at hold
+      · cases hold
+      · split at hnew
+        · cases hnew
+        · cases hold
+          cases hnew
+          intro heq
+          have hstart := congrArg OutputBase.startFrame heq
+          dsimp only at hstart
+          omega
 
 private theorem project_base_fields {packet : OutputPacket} {noteId : ElemId}
     {proj : OutputProjection} (success : project packet noteId = .ok proj) :
     proj.values = proj.base.values ∧ proj.segments = proj.base.segments := by
-  unfold project at success
+  simp only [project, projectWith] at success
   split at success
   · contradiction
-  · cases success; exact ⟨rfl, rfl⟩
+  · simp only [bind, Except.bind] at success
+    split at success
+    · cases success
+    · cases success; exact ⟨rfl, rfl⟩
 
 /-- 目标音符的局部输出值变化必然导致 `OutputBase` 严格失配（如改音高触发 pitch 输出冲突）。 -/
 theorem project_detects_value_change (packet1 packet2 : OutputPacket) (noteId : ElemId)
@@ -164,7 +177,7 @@ theorem project_base_invariant_when_region_unchanged
     (h1 : project packet1 noteId = .ok proj1)
     (h2 : project packet2 noteId = .ok proj2) :
     proj1.base = proj2.base := by
-  unfold project at h1 h2
+  simp only [project, projectWith] at h1 h2
   cases hf1 : packet1.segments.filter (fun seg => seg.noteId == some noteId) with
   | nil =>
       rw [hf1] at h1
@@ -174,10 +187,15 @@ theorem project_base_invariant_when_region_unchanged
       have hf2 : packet2.segments.filter (fun seg => seg.noteId == some noteId) = s1 :: r1 := by
         rw [← hsegs, hf1]
       rw [hf2] at h2
-      cases h1
-      cases h2
-      dsimp only at hvals
-      simp [hch, hoff, hrate, hvals]
+      simp only [bind, Except.bind] at h1 h2
+      split at h1
+      · cases h1
+      · split at h2
+        · cases h2
+        · cases h2
+          cases h1
+          dsimp only at hvals
+          simp [hch, hoff, hrate, hvals]
 
 -- ============================================================
 -- 3. `validate`：预算守恒与点列合法性门禁
@@ -191,7 +209,8 @@ theorem validate_duration_ok_iff (vals : List Int) (baseVals : List Nat)
         allNonNeg vals = true ∧
         0 < sumInt vals ∧
         sumInt vals = (sumNat baseVals : Int) := by
-  simp [validate, hvals]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validateDurationPayload, OutputChannel.duration, OutputChannel.pitch, hvals]
 
 /-- duration 含任意负帧长时必被拒绝。 -/
 theorem validate_duration_rejects_negative (vals : List Int) (baseVals : List Nat)
@@ -202,19 +221,22 @@ theorem validate_duration_rejects_negative (vals : List Int) (baseVals : List Na
     unfold allNonNeg
     rw [List.all_eq_false]
     exact ⟨v, hm, by simp [Int.not_le.mpr hneg]⟩
-  simp [validate, hvals, hall]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validateDurationPayload, OutputChannel.duration, OutputChannel.pitch, hvals, hall]
 
 /-- duration 总帧预算不等于原区域预算时必被拒绝。 -/
 theorem validate_duration_rejects_budget_mismatch (vals : List Int) (baseVals : List Nat)
     (proj : OutputProjection) (hvals : proj.values = .duration baseVals)
     (hne : sumInt vals ≠ (sumNat baseVals : Int)) :
     validate .duration (.duration vals) proj = .error .invalidDurationBudget := by
-  simp [validate, hvals, hne]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validateDurationPayload, OutputChannel.duration, OutputChannel.pitch, hvals, hne]
 
 /-- 空 pitch 点列必返回 `invalidOutputValues`。 -/
 theorem validate_pitch_empty_rejected (proj : OutputProjection) :
     validate .pitch (.pitch []) proj = .error .invalidOutputValues := by
-  simp [validate]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validatePitchPayload, OutputChannel.duration, OutputChannel.pitch]
 
 /-- 帧序非严格递增的 pitch 点列必返回 `invalidOutputPitchPoints`。 -/
 theorem validate_pitch_rejects_non_increasing (pts : List (Int × Coord))
@@ -222,7 +244,9 @@ theorem validate_pitch_rejects_non_increasing (pts : List (Int × Coord))
     (hlen1 : 1 ≤ pts.length) (hlen2 : pts.length ≤ 256)
     (hord : strictlyIncreasingFrames pts = false) :
     validate .pitch (.pitch pts) proj = .error .invalidOutputPitchPoints := by
-  simp [validate, hlen1, hlen2, hord]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validatePitchPayload, OutputChannel.duration, OutputChannel.pitch,
+    hlen1, hlen2, hord]
 
 /-- 任一点帧越界或 MIDI 超出 `[0, 127]` 的 pitch 点列必返回 `invalidOutputPitchPoints`。 -/
 theorem validate_pitch_rejects_out_of_bounds (pts : List (Int × Coord))
@@ -234,7 +258,9 @@ theorem validate_pitch_rejects_out_of_bounds (pts : List (Int × Coord))
   have hall : pts.all (validPitchPoint (proj.endFrame - proj.startFrame)) = false := by
     rw [List.all_eq_false]
     exact ⟨pt, hm, by simp [hbad]⟩
-  simp [validate, hlen1, hlen2, hall]
+  simp [validate, validateWith, lookupStageSpec, defaultOutputStages, durationStageSpec,
+    pitchStageSpec, validatePitchPayload, OutputChannel.duration, OutputChannel.pitch,
+    hlen1, hlen2, hall]
 
 /-- channel 与 payload 类型错配必返回 `invalidOutputValues`。 -/
 theorem validate_channel_mismatch_rejected (proj : OutputProjection)
@@ -325,8 +351,10 @@ theorem applyValues_duration_preserves_shape (packet : OutputPacket) (proj : Out
     (∃ nextDurs, next.values = .duration nextDurs ∧ nextDurs.length = durs.length) ∧
       next.segments.length = packet.segments.length ∧
       SegmentsContiguous 0 next.segments := by
+  have hlook : lookupStageSpec defaultOutputStages packet.channel = some durationStageSpec := by
+    simp [lookupStageSpec, defaultOutputStages, durationStageSpec, hch, OutputChannel.duration]
   dsimp only
-  simp only [applyValues, hch, hvals]
+  simp only [applyValues, applyValuesWith, hlook, durationStageSpec, applyDurationValues, hvals]
   refine ⟨⟨_, rfl, replaceByIndex_length _ 0 durs⟩, ?_, rebuildSegments_contiguous 0 _ _⟩
   rw [rebuildSegments_length, replaceByIndex_length, hlen, Nat.min_self]
 
@@ -338,8 +366,11 @@ theorem applyValues_pitch_preserves_length_and_segments (packet : OutputPacket)
     let next := applyValues packet proj (.pitch pts)
     (∃ nextFrames, next.values = .pitch nextFrames ∧ nextFrames.length = frames.length) ∧
       next.segments = packet.segments := by
+  have hlook : lookupStageSpec defaultOutputStages packet.channel = some pitchStageSpec := by
+    simp [lookupStageSpec, defaultOutputStages, durationStageSpec, pitchStageSpec, hch,
+      OutputChannel.pitch, OutputChannel.duration]
   dsimp only
-  simp only [applyValues, hch, hvals]
+  simp only [applyValues, applyValuesWith, hlook, pitchStageSpec, applyPitchValues, hvals]
   exact ⟨⟨_, rfl, replaceByIndex_length _ 0 frames⟩, trivial⟩
 
 -- ============================================================
@@ -348,7 +379,7 @@ theorem applyValues_pitch_preserves_length_and_segments (packet : OutputPacket)
 
 private theorem mergeLoop_dirty_preserves (digest : OutputBase → String)
     (projs : ProjectionTable) (acc : OutputPacket) (pins : List (ElemId × OutputPin)) :
-    let res := mergeLoop {} digest false projs acc pins
+    let res := mergeLoopWith defaultOutputStages {} digest false projs acc pins
     res.values = acc.values ∧
       res.segments = acc.segments ∧
       res.projections = acc.projections ∧
@@ -358,10 +389,10 @@ private theorem mergeLoop_dirty_preserves (digest : OutputBase → String)
             conflictEntry acc.channel pin.patchId noteId .upstreamOutputConflict) := by
   induction pins generalizing acc with
   | nil =>
-      simp [mergeLoop]
+      simp [mergeLoopWith]
   | cons head rest ih =>
       rcases head with ⟨noteId, pin⟩
-      simp only [mergeLoop, Bool.not_false, ↓reduceIte]
+      simp only [mergeLoopWith, Bool.not_false, ↓reduceIte]
       have hrec := ih
         { acc with
           entries :=
@@ -387,8 +418,7 @@ theorem merge_nonempty_upstream_all_conflict (digest : OutputBase → String)
     | nil => exact False.elim (hdirty h)
     | cons _ _ => rfl
   dsimp only
-  unfold merge
-  rw [hempty]
+  simp only [merge, mergeWith, hempty]
   have h := mergeLoop_dirty_preserves digest
     (if packet.available then projectAll packet else [])
     { packet with
@@ -401,12 +431,13 @@ theorem merge_nonempty_upstream_all_conflict (digest : OutputBase → String)
 private theorem mergeLoop_preserves_projections (digest : OutputBase → String)
     (upstreamClean : Bool) (projs : ProjectionTable)
     (acc : OutputPacket) (pins : List (ElemId × OutputPin)) :
-    (mergeLoop {} digest upstreamClean projs acc pins).projections = acc.projections := by
+    (mergeLoopWith defaultOutputStages {} digest upstreamClean projs acc pins).projections =
+      acc.projections := by
   induction pins generalizing acc with
   | nil => rfl
   | cons head rest ih =>
       rcases head with ⟨noteId, pin⟩
-      simp only [mergeLoop]
+      simp only [mergeLoopWith]
       split
       · exact ih _
       · split
@@ -414,7 +445,7 @@ private theorem mergeLoop_preserves_projections (digest : OutputBase → String)
         · exact ih _
         · split
           · rw [ih]
-            unfold applyValues
+            unfold applyValuesWith
             split <;> rfl
           · exact ih _
 
@@ -423,8 +454,7 @@ theorem merge_unavailable_records_empty_projections (digest : OutputBase → Str
     (packet : OutputPacket) (pins : List (ElemId × OutputPin))
     (hunavail : packet.available = false) :
     lookupAssoc (merge digest packet pins).projections packet.channel = some [] := by
-  unfold merge
-  rw [mergeLoop_preserves_projections]
+  simp only [merge, mergeWith, mergeLoop_preserves_projections]
   simp [hunavail, lookupAssoc_putAssoc_self]
 
 /-- `merge` 记录到 `packet.projections[packet.channel]` 的始终是进入本阶段前的原始 producer 快照，
@@ -434,9 +464,8 @@ theorem merge_records_pre_merge_snapshot (digest : OutputBase → String)
     (havail : packet.available = true) :
     lookupAssoc (merge digest packet pins).projections packet.channel =
       some (projectAll packet) := by
-  unfold merge
-  rw [mergeLoop_preserves_projections]
-  simp [havail, lookupAssoc_putAssoc_self]
+  simp only [merge, mergeWith, mergeLoop_preserves_projections]
+  simp [havail, projectAll, lookupAssoc_putAssoc_self]
 
 /-- `OutputPipeline` 中 duration 严格先于 pitch 合并：传给 `runPitch` 的输入恰为 `merge digest durPacket durationPins`。 -/
 theorem pipeline_duration_runs_before_pitch (digest : OutputBase → String)
@@ -489,8 +518,7 @@ theorem pipeline_pitch_failure_preserves_duration_projections
   refine ⟨final, ?_, ?_, ?_, ?_, ?_⟩
   · simp [runPipeline_eq_reference, runPipelineReference, hfail, final, failedPitch, afterDur, modelEntry]
   · have hprojEq : final.projections = putAssoc afterDur.projections .pitch [] := by
-      unfold final merge
-      rw [mergeLoop_preserves_projections]
+      simp only [final, merge, mergeWith, mergeLoop_preserves_projections]
       simp [failedPitch]
     rw [hprojEq,
       lookupAssoc_putAssoc_ne afterDur.projections OutputChannel.pitch OutputChannel.duration []
@@ -502,20 +530,29 @@ theorem pipeline_pitch_failure_preserves_duration_projections
       simp [failedPitch]
     have hloop :
         ∀ (acc : OutputPacket) (ps : List (ElemId × OutputPin)),
-          (mergeLoop {} digest false [] acc ps).available = acc.available := by
+          (mergeLoopWith defaultOutputStages {} digest false [] acc ps).available = acc.available := by
       intro acc ps
       induction ps generalizing acc with
       | nil => rfl
       | cons head rest ih =>
           rcases head with ⟨nid, pin⟩
-          simp [mergeLoop, ih]
+          simp only [mergeLoopWith]
+          split
+          · exact ih _
+          · split
+            · exact ih _
+            · exact ih _
+            · split
+              · rw [ih]
+                unfold applyValuesWith
+                split <;> rfl
+              · exact ih _
     have hempty : failedPitch.entries.isEmpty = false := by
       cases h : failedPitch.entries with
       | nil => exact False.elim (hdirty h)
       | cons _ _ => rfl
-    unfold final merge
-    rw [hempty]
-    simp [failedPitch, hloop]
+    simp only [final, merge, mergeWith, hempty, failedPitch]
+    exact hloop _ _
   · have hdirty : failedPitch.entries ≠ [] := by
       simp [failedPitch]
     have hmc := merge_nonempty_upstream_all_conflict digest failedPitch pitchPins hdirty
@@ -555,8 +592,9 @@ theorem outputPut_rejects_stale_digest (digest : OutputBase → String)
     (hstale : expectedDigest ≠ digest proj.base) :
     outputPut digest extracted patches newPatchId noteId channel payload expectedDigest =
       .error .outputContextChanged := by
-  simp [outputPut, hregion, putProjection, checkOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, inspectOutput, Generic.PinBinding.inspectAligned,
-    Generic.PinBinding.exactSupport, hstale]
+  simp [outputPut, hregion, putProjection, checkOutputWith, admitOutputWith,
+    Generic.Intervention.realize, Generic.Intervention.onMatch, inspectOutput,
+    Generic.PinBinding.inspectAligned, Generic.PinBinding.exactSupport, hstale]
 
 /-- 同槽存在任意 普通 在册 pin 时，`putProjection` 必返回 `ordinaryPinRequiresExplicitRemoval`
 （绝不静默升级或覆盖输入型 pin）。 -/
@@ -570,13 +608,15 @@ theorem putProjection_rejects_non_output_existing (digest : OutputBase → Strin
     (hnonOut : ordinary.schema ≠ .modelOutputV1) :
     putProjection digest patches newPatchId noteId channel payload proj =
       .error .ordinaryPinRequiresExplicitRemoval := by
+  have hvalid' : validateWith defaultOutputStages channel payload proj = .ok () := hvalid
   have hall : (patches.filter (sameSlot noteId channel)).all
       (fun p => isOutputSchema p.schema) = false := by
     rw [List.all_eq_false]
     refine ⟨ordinary, List.mem_filter.mpr ⟨hmem, hslot⟩, ?_⟩
     simp [isOutputSchema, hnonOut]
-  simp [putProjection, checkOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, Except.mapError, inspectOutput, Generic.PinBinding.inspectAligned,
-    Generic.PinBinding.exactSupport, hvalid, hall]
+  simp [putProjection, checkOutputWith, admitOutputWith, Generic.Intervention.realize,
+    Generic.Intervention.onMatch, Except.mapError, inspectOutput,
+    Generic.PinBinding.inspectAligned, Generic.PinBinding.exactSupport, hvalid', hall]
 
 /-- `outputRepatch` 在目标区域可用但 `putProjection` 失败时降级报告 `.degraded`，
 且原在册 patch 列表一字不改。 -/
@@ -592,7 +632,12 @@ theorem outputRepatch_degraded_preserves_patches (digest : OutputBase → String
       .error reason) :
     outputRepatch digest extracted patches patchId newPatchId =
       .ok (patches, .degraded reason) := by
-  simp [outputRepatch, hfind, hschema, hpayload, hregion, hputErr]
+  unfold outputRepatch
+  rw [hfind]
+  dsimp only
+  rw [hschema, hpayload]
+  rw [hregion]
+  split <;> simp_all [PayloadSchema.modelOutputV1]
 
 /-- 双向隔离墙总定理：
 1. `replace_pin`（`canReplace`）双向拒绝以 `modelOutputV1` 为源或目标；
@@ -622,10 +667,13 @@ theorem stale_feature_rejected (digest : OutputBase → String) (channel : Outpu
     (valid : validateOutputCapture ⟨pin.baseDigest, some (reference, tolerance)⟩ = .ok ())
     (stale : (digest reference == pin.baseDigest) = false) (warp : Warp) :
     checkPinOutput digest channel pin proj warp = .error .baseChanged := by
-  simp [checkPinOutput, admitOutput, Generic.Intervention.realize, Generic.Intervention.onMatch, inspectOutput, evaluateOutputAnchor, anchored, supported, valid, stale, Generic.Anchor.bind,
-    Generic.Anchor.resolve, outputAnchorRegistry, modelOutputInterpreter,
-    outputAnchorKey, outputAnchorVersion, Generic.PinBinding.inspectAligned,
-    bind, Except.bind, pure, Except.pure]
+  have valid' : validateOutputCaptureWith defaultOutputStages
+      { expected := pin.baseDigest, feature := some (reference, tolerance) } = .ok () := valid
+  simp [checkPinOutput, checkPinOutputWith, admitOutputWith, Generic.Intervention.realize,
+    Generic.Intervention.onMatch, inspectOutput, evaluateOutputAnchorWith, anchored, supported,
+    valid', stale, Generic.Anchor.bind, Generic.Anchor.resolve, outputAnchorRegistryWith,
+    modelOutputInterpreterWith, outputAnchorKey, outputAnchorVersion,
+    Generic.PinBinding.inspectAligned, bind, Except.bind, pure, Except.pure]
 
 theorem replay_preserves_anchor {patch : SlotPatch} {note : ElemId} {pin : OutputPin}
     (saved : patch.toOutputPin = .ok (note, pin)) :

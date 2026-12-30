@@ -9,7 +9,7 @@
 实现 → 用 tools/conformance/replay.py 接上 vectors.json → 某个 suite 全绿 → 下一层
 ```
 
-最终目标是 **695 条向量全过**；不需要把 `*Laws.lean` 的证明翻过去。
+最终目标是 **721 条向量全过**；不需要把 `*Laws.lean` 的证明翻过去。
 
 ## 1. 移植是什么、不是什么
 
@@ -36,7 +36,7 @@
 ## 2. 推荐顺序与验收关卡
 
 下表每行是一个可独立验收的 suite；**条数与名字由 `vectors.json` 固定**
-（当前 21 个 suite，共 695 条）。
+（当前 22 个 suite，共 721 条）。
 
 | suite | 条数 | 层 / 读什么 |
 | --- | --- | --- |
@@ -54,6 +54,7 @@
 | PinBinding | 17 | L5 / Generic：`Generic/PinBinding.lean`（Evidence、绑定、scope） |
 | PinLifecycle | 33 | L5：`SVS/PinLifecycle.lean`（expressible、lower、checkedProbe、repatch） |
 | PinTransfer | 71 | L5：`SVS/PinTransfer.lean`（历史寻址、Generation、移植） |
+| CurveChannel | 26 | 公共曲线与输出扩展性：`Generic/Curve.lean`、`Generic/CurveChannel.lean`、`Generic/CascadeChain.lean`、`Instances/ScalarCurve.lean`、`SVS/OutputPipeline.lean` |
 | Output | 36 | L5：`SVS/OutputCore.lean`、`OutputPipeline.lean`、`Output.lean` |
 | RuntimeSpec | 22 | L6：`SVS/RuntimeSpec.lean`（RenderJob、混音、GlobalsGate） |
 | Gestures | 15 | L6：`SVS/Gestures.lean`（手势→命令、单历史边、一步 undo） |
@@ -173,7 +174,7 @@ def call(op, args, ctx):
 1. `lake build`（参考实现）仍全绿——它不是你的实现的一部分，但可用来重新生成向量；
 2. 目标语言实现自己的单元测试；建议至少含 `ReplayConsistent`（HC-04）与
    `CacheSound`（HC-13）的对应性质；
-3. 用 `tools/conformance/replay.py` 接上你的 backend，**695/695 通过**；
+3. 用 `tools/conformance/replay.py` 接上你的 backend，**721/721 通过**；
 4. 逐条对照 [HOST_CONTRACTS.md](HOST_CONTRACTS.md) 列出你使用的宿主回调以及它们的
    失败语义；向量没过 100% 之前不要宣称等价；
 5. 如果你更换了摘要算法 / ID 方案 / provider：还要在「你的生产 fixture」下重跑你自己

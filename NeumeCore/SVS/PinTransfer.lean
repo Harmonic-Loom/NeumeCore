@@ -30,15 +30,6 @@ def sameDomain : PitchValue → PitchValue → Bool
 
 end PitchValue
 
-inductive PointKind where
-  | absolutePitch
-  | pitchOffset
-  deriving Repr, DecidableEq
-
-def PointKind.channel : PointKind → PinChannel
-  | .absolutePitch => .pitch
-  | .pitchOffset => .pitchOffset
-
 private def collectAbsolute : Points → Option (List (Int × Pitch))
   | [] => some []
   | (offset, .absolute value) :: rest =>
@@ -51,10 +42,50 @@ private def collectOffsets : Points → Option (List (Int × Coord))
       (collectOffsets rest).map fun tail => (offset, value) :: tail
   | _ => none
 
-/-- 将带量纲的点列编码回对应的 payload；量纲不匹配返回 `none`。 -/
-def PointKind.encode? : PointKind → Points → Option PinPayload
-  | .absolutePitch, points => (collectAbsolute points).map .scorePitchV2
-  | .pitchOffset, points => (collectOffsets points).map .pitchOffsetV2
+/-- 点列移植的类型标签即通道字符串，与 `PinChannel` 一致。 -/
+abbrev PointKind := PinChannel
+
+namespace PointKind
+
+def absolutePitch : PointKind := "pitch"
+def pitchOffset : PointKind := "pitch_offset"
+def channel (kind : PointKind) : PinChannel := kind
+
+/-- 点列通道的载荷编解码器：新增可移植点列通道只需注册一个 `Codec`。 -/
+structure Codec where
+  channel : PinChannel
+  decode : PinPayload → Option Points
+  encode : Points → Option PinPayload
+
+def absoluteCodec : Codec where
+  channel := .pitch
+  decode := fun p =>
+    match p with
+    | .scorePitchV2 pts => some (pts.map fun (o, v) => (o, .absolute v))
+    | _ => none
+  encode := fun points => (collectAbsolute points).map .scorePitchV2
+
+def offsetCodec : Codec where
+  channel := .pitchOffset
+  decode := fun p =>
+    match p with
+    | .pitchOffsetV2 pts => some (pts.map fun (o, v) => (o, .offset v))
+    | _ => none
+  encode := fun points => (collectOffsets points).map .pitchOffsetV2
+
+def defaultCodecs : List Codec := [absoluteCodec, offsetCodec]
+
+def lookupCodec (codecs : List Codec) (channel : PinChannel) : Option Codec :=
+  codecs.find? (fun c => c.channel == channel)
+
+/-- 将带量纲的点列经注册 codec 编码回 payload；通道未注册或量纲不匹配返回 `none`。 -/
+def encode? (kind : PointKind) (points : Points)
+    (codecs : List Codec := defaultCodecs) : Option PinPayload :=
+  match lookupCodec codecs kind with
+  | some codec => codec.encode points
+  | none => none
+
+end PointKind
 
 structure Slice where
   kind : PointKind
@@ -278,30 +309,31 @@ def validate {Value : Type} (note : PinNote) (points : List (Int × Value)) : Ex
   if offsets.isEmpty || !decide (offsets.Pairwise (· < ·)) then throw .invalidPoints
   (checkPitchOffsets note.id ((note.endTick : Int) - note.startTick) offsets).mapError Error.pin
 
-def extract (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch) :
+def extract (digest : PinBase → String) (track : SvsTrack) (patch : SvsPatch)
+    (codecs : List PointKind.Codec := PointKind.defaultCodecs)
+    (channels : List SvsCurveSpec := defaultCurveChannels) :
     Except Error Slice := do
-  let segment : Slice ← match patch.payload with
-    | .scorePitchV2 points =>
-        pure ⟨.absolutePitch, points.map fun (offset, value) => (offset, .absolute value)⟩
-    | .pitchOffsetV2 points =>
-        pure ⟨.pitchOffset, points.map fun (offset, value) => (offset, .offset value)⟩
-    | _ => throw (.unsupported patch.pid)
+  let some codec := PointKind.lookupCodec codecs patch.channel | throw (.unsupported patch.pid)
+  let some points := codec.decode patch.payload | throw (.unsupported patch.pid)
+  let segment : Slice := { kind := patch.channel, points := points }
   let .ordinal anchor := patch.anchor | throw (.unsupported patch.pid)
   if anchor.refs != [patch.noteId] || patch.trackId != track.id || patch.pinChannel? != some segment.kind.channel ||
       !patch.alignedIn track.space || !patch.semanticsImplemented track.extras then
     throw (.unsupported patch.pid)
   let some note := findNote track.notes patch.noteId | throw (.pin (.unknownNote patch.noteId))
-  let support ← (inspectSupport digest track.id track.notes none none patch).mapError Error.pin
+  let support ← (inspectSupport digest track.id track.notes none none patch channels).mapError Error.pin
   if support.decision != .accepted then
     throw (.staleBase patch.pid)
   validate note segment.points
   return segment
 
-def slice (digest : PinBase → String) (tag : Tag) : Except Error Slice := do
+def slice (digest : PinBase → String) (tag : Tag)
+    (codecs : List PointKind.Codec := PointKind.defaultCodecs)
+    (channels : List SvsCurveSpec := defaultCurveChannels) : Except Error Slice := do
   let track ← (Workspace.fetchTrack tag.snapshot tag.source.track).mapError Error.workspace
   let some patch := findAlivePatch track.patches tag.source.patch
     | throw (.pin (.patchNotAlive tag.source.patch))
-  extract digest track patch
+  extract digest track patch codecs channels
 
 def accepts (tolerance reference observed : Coord) : Bool :=
   decide (reference ≤ observed + tolerance ∧ observed ≤ reference + tolerance)
@@ -411,7 +443,8 @@ private def durationPlan (digest : PinBase → String) (probe : Probe) (tag : Ta
   prepareReplacement digest tag request track previous (some current.dictionary) .duration payload
 
 def prepare (digest : PinBase → String) (session : Session) (request : Request)
-    (probe : Probe := fun _ _ _ => none) :
+    (probe : Probe := fun _ _ _ => none)
+    (codecs : List PointKind.Codec := PointKind.defaultCodecs) :
     Except Error Prepared := do
   let history := session.history
   if request.cursor != history.cursor then throw (.history (.stalePin request.cursor history.cursor))
@@ -423,17 +456,17 @@ def prepare (digest : PinBase → String) (session : Session) (request : Request
   let some patch := findAlivePatch source.patches tag.source.patch | throw (.pin (.patchNotAlive tag.source.patch))
   if let .phonemeDurationV2 _ := patch.payload then
     return ← durationPlan digest probe tag source patch history.present request
-  let segment ← extract digest source patch
+  let segment ← extract digest source patch codecs
   let channel := segment.kind.channel
   let track ← (Workspace.fetchTrack history.present request.track).mapError Error.workspace
   let some note := findNote (SvsTrack.notes track) request.note | throw (.pin (.unknownNote request.note))
   let (previous, prior) ← readTarget track request channel fun old => do
-    return (← extract digest track old).points
+    return (← extract digest track old codecs).points
   let merged ← compose request.mode segment.points prior Prod.fst
     (fun value => PitchValue.measure value.2)
     (fun left right => PitchValue.sameDomain left.2 right.2)
   validate note merged
-  let some payload := segment.kind.encode? merged | throw .invalidPoints
+  let some payload := segment.kind.encode? merged codecs | throw .invalidPoints
   prepareReplacement digest tag request track previous none channel payload
 
 structure Comparison (Value : Type) where

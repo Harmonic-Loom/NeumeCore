@@ -1,4 +1,4 @@
-import NeumeCore.SVS.Pin
+import NeumeCore.SVS.PinTypes
 import NeumeCore.SVS.Output
 import NeumeCore.Editing.Command
 import NeumeCore.Editing.History
@@ -17,75 +17,6 @@ import NeumeCore.Editing.History
 set_option autoImplicit false
 
 namespace NeumeCore
-
-namespace PinLifecycle
-
-def supportAnchorVersion : Nat := 1
-
-inductive PinChannel where
-  | pitch
-  | pitchOffset
-  | duration
-  deriving Repr, DecidableEq
-
-namespace PinChannel
-
-def toString : PinChannel → String
-  | .pitch => "pitch"
-  | .pitchOffset => "pitch_offset"
-  | .duration => "duration"
-
-def ofString? : String → Option PinChannel
-  | "pitch" => some .pitch
-  | "pitch_offset" => some .pitchOffset
-  | "duration" => some .duration
-  | _ => none
-
-@[simp] theorem ofString_toString (ch : PinChannel) : ofString? ch.toString = some ch := by
-  cases ch <;> rfl
-
-end PinChannel
-
-/-- v2 `pitch_curve_v2` 控制点（`note_tick` 相对偏移 + 相对 anchor handle）。 -/
-structure CurvePointV2 where
-  offsetTick : Int
-  value : Pitch
-  handleLeft : Option (Int × Coord) := none
-  handleRight : Option (Int × Coord) := none
-  deriving Repr, DecidableEq
-
-/-- v2 `phoneme_duration_v2` 单项：stable segment ref + tick 时长。 -/
-structure SegmentDuration where
-  segment : SegmentRef
-  durationTick : Int
-  deriving Repr, DecidableEq
-
-/-- 七种 payload schema 对应的纯值负载。 -/
-inductive PinPayload where
-  | scorePitchV2 (values : List (Int × Pitch))
-  | pitchOffsetV2 (values : List (Int × Coord))
-  | pitchCurveV2 (points : List CurvePointV2)
-  | phonemeDurationV2 (values : List SegmentDuration)
-  | modelOutputV1 (channel : Output.OutputChannel) (payload : Output.OutputPayload)
-      (feature : Option (Output.OutputBase × Coord) := none)
-  deriving Repr, DecidableEq
-
-namespace PinPayload
-
-def schema : PinPayload → PayloadSchema
-  | .scorePitchV2 _ => .scorePitchV2
-  | .pitchOffsetV2 _ => .pitchOffsetV2
-  | .pitchCurveV2 _ => .pitchCurveV2
-  | .phonemeDurationV2 _ => .phonemeDurationV2
-  | .modelOutputV1 .. => .modelOutputV1
-
-def isModelOutput : PinPayload → Bool
-  | .modelOutputV1 .. => true
-  | _ => false
-
-end PinPayload
-
-end PinLifecycle
 
 open PinLifecycle
 

@@ -117,7 +117,7 @@ def run : IO Unit := do
     (fun (ch, pl) => describePayload ch pl)
   check "PL01 describePayload accepts matching pitch and duration payloads"
     (dp1, dp2)
-    (.ok (describe .scorePitchV2), .ok (describe .phonemeDurationV2))
+    (.ok scorePitchDescriptor, .ok phonemeDurationDescriptor)
 
   let dp3 ← step "NeumeCore.PinLifecycle.describePayload"
     ((.pitch, .phonemeDurationV2 []) : PinChannel × PinPayload)
@@ -138,24 +138,24 @@ def run : IO Unit := do
   vec "PL03 correspondence requires phonologyDigest when voicebank is present"
     "NeumeCore.PinLifecycle.deriveBase"
     ("vocal", notes, (some "vb-1" : Option String), (none : Option String), "n1",
-      describe .phonemeDurationV2)
+      phonemeDurationDescriptor)
     (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
     (.error (.missingPhonologyDigest "vocal"))
 
   vec "PL04 scoreRegionV1 succeeds even when phonologyDigest is missing"
     "NeumeCore.PinLifecycle.deriveBase"
     ("vocal", notes, (some "vb-1" : Option String), (none : Option String), "n1",
-      describe .scorePitchV2)
+      scorePitchDescriptor)
     (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
     (.ok (.scoreRegionV1 { trackId := "vocal", noteId := "n1", coordinates := "note_tick" }))
 
   let mb ← step "NeumeCore.PinLifecycle.mountBase"
     ("vocal", notes, (none : Option String), (none : Option String), "n1",
-      describe .phonemeDurationV2,
+      phonemeDurationDescriptor,
       (some (.scoreRegionV1 (deriveScoreRegionV1 "vocal" noteA)) : Option PinBase))
     (fun (trackId, ns, vb, ph, nid, d, b) => mountBase trackId ns vb ph nid d b)
   let dbOut ← step "NeumeCore.PinLifecycle.deriveBase"
-    ("vocal", notes, (none : Option String), (none : Option String), "n1", describe .modelOutputV1)
+    ("vocal", notes, (none : Option String), (none : Option String), "n1", modelOutputDescriptor)
     (fun (trackId, ns, vb, ph, nid, d) => deriveBase trackId ns vb ph nid d)
   check "PL05 mountBase rejects schema mismatch and modelOutput extraction"
     (mb, dbOut)
@@ -231,11 +231,11 @@ def run : IO Unit := do
   -- PL13–PL15: Lower.lower
   let pV2 : ResolvedPin :=
     { patchId := "p1", channel := .pitch, noteId := "n1b"
-      descriptor := describe .scorePitchV2, baseDigest := "d"
+      descriptor := scorePitchDescriptor, baseDigest := "d"
       payload := .scorePitchV2 [(-10, .midi 60), (300, .midi 65)] }
   let cV2 : ResolvedPin :=
     { patchId := "p2", channel := .pitch, noteId := "n1b"
-      descriptor := describe .pitchCurveV2, baseDigest := "d"
+      descriptor := pitchCurveDescriptor, baseDigest := "d"
       payload := .pitchCurveV2
         [{ offsetTick := 10, value := .midi 62, handleRight := some (50, 2) }] }
   let lowerP1 ← step "NeumeCore.PinLifecycle.lower" ([pV2], notes)
@@ -244,12 +244,12 @@ def run : IO Unit := do
     (fun (pins, ns) => lower pins ns)
   check "PL13 lower shifts v2 pitch/curve offsets without clamping and preserves handles"
     (lowerP1, lowerC1)
-    (.ok { pitch := [("n1b", .pitchPoints [(470, .midi 60), (780, .midi 65)])], duration := [] },
-      .ok { pitch := [("n1b", .pitchCurve [{ tick := 490, value := .midi 62, handleLeft := none, handleRight := some (50, 2) }])], duration := [] })
+    (.ok { buckets := [("pitch", [("n1b", .pitchPoints [(470, .midi 60), (780, .midi 65)])])] },
+      .ok { buckets := [("pitch", [("n1b", .pitchCurve [{ tick := 490, value := .midi 62, handleLeft := none, handleRight := some (50, 2) }])])] })
 
   let dV2Bad : ResolvedPin :=
     { patchId := "d1", channel := .duration, noteId := "n1b"
-      descriptor := describe .phonemeDurationV2, baseDigest := "d"
+      descriptor := phonemeDurationDescriptor, baseDigest := "d"
       payload := .phonemeDurationV2 [{ segment := ⟨"n9", 0, 0⟩, durationTick := 96 }] }
   let lowerBad ← step "NeumeCore.PinLifecycle.lower" ([dV2Bad], notes)
     (fun (pins, ns) => lower pins ns)
@@ -261,7 +261,7 @@ def run : IO Unit := do
     { pV2 with patchId := "p1b", payload := .scorePitchV2 [(0, .midi 72)] }
   let outPin : ResolvedPin :=
     { patchId := "po", channel := .pitch, noteId := "n1b"
-      descriptor := describe .modelOutputV1, baseDigest := "bo"
+      descriptor := modelOutputDescriptor, baseDigest := "bo"
       payload := .modelOutputV1 .pitch (.pitch [(0, 60)]) }
   let lowerW1 ← step "NeumeCore.PinLifecycle.lower" ([pV2, pV2b], notes)
     (fun (pins, ns) => lower pins ns)
@@ -271,7 +271,7 @@ def run : IO Unit := do
     (fun (pins, ns) => lower pins ns)
   check "PL15 lower applies later-write-wins for non-output and rejects ambiguous output pins"
     (lowerW1, lowerW2, lowerW3)
-    (.ok { pitch := [("n1b", .pitchPoints [(480, .midi 72)])], duration := [] },
+    (.ok { buckets := [("pitch", [("n1b", .pitchPoints [(480, .midi 72)])])] },
       .error (.ambiguousOutputPins .pitch "n1b"),
       .error (.ambiguousOutputPins .pitch "n1b"))
 
@@ -306,7 +306,7 @@ def run : IO Unit := do
                 noteId := some "n1", channel := some .pitch, reason := .staticTransportFailed (.discarded "unaligned") }])
 
   let oldCoDigest :=
-    match deriveBase "vocal" notes none (some "ph/1") "n1b" (describe .phonemeDurationV2) with
+    match deriveBase "vocal" notes none (some "ph/1") "n1b" phonemeDurationDescriptor with
     | .ok b => testDigest b
     | .error _ => ""
   let driftedDurPatch : SvsPatch :=

@@ -39,14 +39,14 @@ class CurrentVectorsTest(unittest.TestCase):
         cls.vectors = replay.load_vectors(VECTORS_PATH)
 
     def test_shape_and_levels(self) -> None:
-        self.assertEqual(len(self.vectors), 695)
+        self.assertEqual(len(self.vectors), 721)
         levels = Counter(v["level"] for v in self.vectors)
-        self.assertEqual(levels, {"op": 250, "trace": 445})
-        self.assertEqual(len({v["suite"] for v in self.vectors}), 21)
+        self.assertEqual(levels, {"op": 276, "trace": 445})
+        self.assertEqual(len({v["suite"] for v in self.vectors}), 22)
         self.assertNotIn("assert", {v["level"] for v in self.vectors})
 
     def test_recorded_backend_replays_every_vector(self) -> None:
-        """把录制结果本身当后端：驱动应当能处理全部 695 条的形状。
+        """把录制结果本身当后端：驱动应当能处理全部 721 条的形状。
 
         这不是语义验证（结果来自同一份向量），只是证明驱动器对每一条
         op/trace 向量都能正确解码、调用并比较——包括 18 条带 op 字段的 trace。
@@ -68,7 +68,7 @@ class CurrentVectorsTest(unittest.TestCase):
             return result
 
         report = replay.replay(self.vectors, call)
-        self.assertEqual((report.total, report.passed, report.failed), (695, 695, 0))
+        self.assertEqual((report.total, report.passed, report.failed), (721, 721, 0))
         self.assertEqual(report.calls, len(calls))
         self.assertEqual(sum(1 for _ in remaining), 0)
 

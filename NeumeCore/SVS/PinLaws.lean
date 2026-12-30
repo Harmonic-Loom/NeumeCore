@@ -161,7 +161,9 @@ theorem requiresProbe_false_for_score_v2 (schemas : List PayloadSchema)
   unfold batchRequiresProbe
   rw [List.any_eq_false]
   intro schema hm
-  rcases hall schema hm with rfl | rfl <;> simp [requiresProbe]
+  rcases hall schema hm with rfl | rfl <;>
+    simp [requiresProbe, probeSchemas, lookupAssoc, PayloadSchema.phonemeDurationV2,
+      PayloadSchema.scorePitchV2, PayloadSchema.pitchCurveV2]
 
 
 -- ============================================================

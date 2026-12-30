@@ -23,9 +23,9 @@
 
 ---
 
-## 可执行检查明细（共 695 项）
+## 可执行检查明细（共 721 项）
 
-可执行程序 `lake exe neume_core` 运行 **695 项检查**（含 5 项 Pin 提交边界回归及 71 项 Pin 移植与标注实验），任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值：
+可执行程序 `lake exe neume_core` 运行 **721 项检查**（含 5 项 Pin 提交边界回归及 71 项 Pin 移植与标注实验），任何 fixture 构造或语义比较失败都会以非零退出码报告期望值与实际值：
 
 - **46 项** Coord / Warp 检查（`Main.lean`）；
 - **95 项** Op / Space / Anchor / Transport 时间运输检查（`TemporalChecks.lean`）；
@@ -40,6 +40,7 @@
 - **18 项** Neume D4 pin carrier 生存矩阵、输出隔离与 probe（含 `modelOutputV1` 双向隔离）、lowering 与 Resolve 检查（`PinChecks.lean`）；
 - **33 项** Neume D4 Pin 生命周期编排（统一 `SvsWorkspace` 上的通道分派、digest 门禁、全 schema `expressible`/`redirect`、完整 `Lower`、三阶段 `checkedProbe`、`repatch`/`replacePin` 历史边）检查（`PinLifecycleChecks.lean`）；`projectPatch` 先检查身份，再将相对点列及音素时长投影到精确帧坐标；时长取两端映射之差，缺少音素起点时拒绝猜测；
 - **71 项** Pin 历史寻址、来源与移植实验（`PinTransferChecks.lean`）；
+- **26 项** 曲线与模型输出阶段扩展性检查（`CurveChannelChecks.lean`）：标量曲线实例工厂 `energy`/`vibrato`/`tension` 共存与值域隔离、跨通道信封拒绝、自定义 `PinLifecycle` 通道独立成桶、自定义 `List Coord` 模型阶段投影/校验/写回，以及含自定义中间阶段 `tension` 的三阶段链上游投影保留与默认 `duration → pitch` 等价；
 - **17 项** New Pin 核心检查，普通 Pin 的 probe 与点列移植共用 `inspectSupport`（`PinBindingChecks.lean`）：缓存过期不等于意图失效；对齐歧义保留候选；`inspectScope` 按输入顺序保留全部证据，区分单笔阻断与联合冲突。`explain` 保留新旧产物键及绑定证据，`review` 只投影裁决与过期标志；
 - **25 项** 公共锚点闭包（`AnchorChecks.lean`）：同一 `bind` 入口的结构引用与局部特征求值、解释器缺失/重复注册/版本不支持/捕获非法、描述数据穿过历史快照/恢复/撤销/重做、`AllOf`/`AnyOf` 全量有序证据与 `Guarded` 强制门禁；
 - **24 项** 二维特征通道盲测（`GridAnchorChecks.lean`，只依赖 `Generic/Anchor` 与 `Generic/PinBinding`）：4×4 有理数矩阵中心 2×2 选区、半径 1 邻域、容差 1 对 10→11→12、唯一/歧义整格平移、缺解释器/缺对齐证据、恢复与创作引用；不调用 SVS 音符、音素或 pitch 构造器；
@@ -53,7 +54,7 @@
 
 ## 模块与定理总览
 
-当前共 **106 个 `.lean` 文件**，包含 **521 条公开定理**（含私有辅助引理共 **709 条**）；公共架构各阶段的演进明细见 [GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md)。
+当前共 **119 个 `.lean` 文件**，包含 **575 条公开定理**（含私有辅助引理共 **778 条**）；公共架构各阶段的演进明细见 [GENERIC_ARCHITECTURE.md](GENERIC_ARCHITECTURE.md)。
 
 ### 公共协议与实例
 

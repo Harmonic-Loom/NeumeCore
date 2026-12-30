@@ -16,52 +16,68 @@ set_option autoImplicit false
 
 namespace NeumeCore
 
-/-- pin 引用的领域对象，而非最终写入的 runtime 端口。 -/
-inductive Carrier where
-  | score
-  | phonology
-  | correspondence
-  | modelOutput
-  deriving Repr, DecidableEq
+/-- carrier 标签；字符串值由实例声明，公共分派不依赖闭合枚举。 -/
+abbrev Carrier := String
 
-/-- 结构化意图与模型输出的载荷类型。 -/
-inductive PayloadSchema where
-  | scorePitchV2
-  | pitchOffsetV2
-  | phonemeDurationV2
-  | pitchCurveV2
-  | modelOutputV1
-  deriving Repr, DecidableEq
+namespace Carrier
+def score : Carrier := "score"
+def phonology : Carrier := "phonology"
+def correspondence : Carrier := "correspondence"
+def modelOutput : Carrier := "modelOutput"
+end Carrier
 
-/-- 持久化底料 schema。 -/
-inductive BaseSchema where
-  | scoreRegionV1
-  | phonemeCorrespondenceV1
-  | modelOutputBaseV1
-  deriving Repr, DecidableEq
+/-- payload schema 标签；实例可用新字符串扩展。 -/
+abbrev PayloadSchema := String
 
-/-- payload 自描述出的 carrier 与 base 分派。 -/
+namespace PayloadSchema
+def scorePitchV2 : PayloadSchema := "scorePitchV2"
+def pitchOffsetV2 : PayloadSchema := "pitchOffsetV2"
+def phonemeDurationV2 : PayloadSchema := "phonemeDurationV2"
+def pitchCurveV2 : PayloadSchema := "pitchCurveV2"
+def modelOutputV1 : PayloadSchema := "modelOutputV1"
+end PayloadSchema
+
+/-- 底料 schema 标签。 -/
+abbrev BaseSchema := String
+
+namespace BaseSchema
+def scoreRegionV1 : BaseSchema := "scoreRegionV1"
+def phonemeCorrespondenceV1 : BaseSchema := "phonemeCorrespondenceV1"
+def modelOutputBaseV1 : BaseSchema := "modelOutputBaseV1"
+end BaseSchema
+
+/-- payload 自描述出的 carrier 与 base 描述。 -/
 structure Descriptor where
   payloadSchema : PayloadSchema
   baseSchema : BaseSchema
   carrier : Carrier
   deriving Repr, DecidableEq
 
-/-- 严格对照 `Neume.Pin.Schema` 的 payload → base/carrier 分派。 -/
-def describe : PayloadSchema → Descriptor
-  | .scorePitchV2 => ⟨.scorePitchV2, .scoreRegionV1, .score⟩
-  | .pitchOffsetV2 => ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩
-  | .phonemeDurationV2 => ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩
-  | .pitchCurveV2 => ⟨.pitchCurveV2, .scoreRegionV1, .score⟩
-  | .modelOutputV1 => ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩
+/-- 内置实例的默认 schema 描述表；自定义 schema 由通道实例回调直接给出描述或传入新表。 -/
+def schemaDescriptors : List (PayloadSchema × Descriptor) :=
+  [ (.scorePitchV2, ⟨.scorePitchV2, .scoreRegionV1, .score⟩)
+  , (.pitchOffsetV2, ⟨.pitchOffsetV2, .scoreRegionV1, .score⟩)
+  , (.phonemeDurationV2, ⟨.phonemeDurationV2, .phonemeCorrespondenceV1, .correspondence⟩)
+  , (.pitchCurveV2, ⟨.pitchCurveV2, .scoreRegionV1, .score⟩)
+  , (.modelOutputV1, ⟨.modelOutputV1, .modelOutputBaseV1, .modelOutput⟩) ]
 
-def canReplace (old new : PayloadSchema) : Bool :=
-  old != .modelOutputV1 && new != .modelOutputV1
+/-- 查表解析 schema 描述；未知标签返回 `none`，不回退到伪造描述。 -/
+def describe (schema : PayloadSchema)
+    (table : List (PayloadSchema × Descriptor) := schemaDescriptors) : Option Descriptor :=
+  lookupAssoc table schema
 
-/-- 仅 duration 的可表达性需要 probe 物化音素序列；纯 score pin 不需要。 -/
-def requiresProbe : PayloadSchema → Bool
-  | .phonemeDurationV2 => true
-  | _ => false
+/-- 普通意图之间可替换，模型输出标签默认隔离；自定义输出标签可传 `isOutput` 谓词。 -/
+def canReplace (old new : PayloadSchema)
+    (isOutput : PayloadSchema → Bool := fun s => s == .modelOutputV1) : Bool :=
+  !isOutput old && !isOutput new
+
+/-- 需要物化音素长度的 schema 标签表。 -/
+def probeSchemas : List (PayloadSchema × Bool) :=
+  [(.phonemeDurationV2, true)]
+
+def requiresProbe (schema : PayloadSchema)
+    (table : List (PayloadSchema × Bool) := probeSchemas) : Bool :=
+  (lookupAssoc table schema).getD false
 
 def batchRequiresProbe (schemas : List PayloadSchema) : Bool :=
   schemas.any requiresProbe

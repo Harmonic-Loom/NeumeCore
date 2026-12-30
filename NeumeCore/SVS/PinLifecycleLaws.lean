@@ -23,36 +23,141 @@ namespace NeumeCore.PinLifecycle
 
 open NeumeCore
 
+private theorem resolve_default_pitch :
+    Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels PinChannel.pitch =
+      .ok Instances.PitchCurve.pitchSpec := rfl
+
+private theorem resolve_default_pitchOffset :
+    Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels PinChannel.pitchOffset =
+      .ok Instances.PitchCurve.pitchOffsetSpec := rfl
+
+private theorem resolve_default_duration :
+    Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels PinChannel.duration =
+      .ok Instances.DurationCurve.durationSpec := rfl
+
+private theorem findForPayload_scorePitchV2 (values : List (Int × Pitch)) :
+    Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+      (.scorePitchV2 values) = .ok Instances.PitchCurve.pitchSpec := rfl
+
+private theorem findForPayload_pitchOffsetV2 (values : List (Int × Coord)) :
+    Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+      (.pitchOffsetV2 values) = .ok Instances.PitchCurve.pitchOffsetSpec := rfl
+
+private theorem findForPayload_pitchCurveV2 (points : List CurvePointV2) :
+    Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+      (.pitchCurveV2 points) = .ok Instances.PitchCurve.pitchSpec := rfl
+
+private theorem findForPayload_phonemeDurationV2 (values : List SegmentDuration) :
+    Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+      (.phonemeDurationV2 values) = .ok Instances.DurationCurve.durationSpec := rfl
+
+private theorem resolve_default_ok {ch : String} {s : SvsCurveSpec}
+    (h : Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels ch = .ok s) :
+    (ch = PinChannel.pitch ∧ s = Instances.PitchCurve.pitchSpec) ∨
+    (ch = PinChannel.pitchOffset ∧ s = Instances.PitchCurve.pitchOffsetSpec) ∨
+    (ch = PinChannel.duration ∧ s = Instances.DurationCurve.durationSpec) := by
+  by_cases h1 : ch = PinChannel.pitch
+  · subst h1
+    rw [resolve_default_pitch] at h
+    cases h
+    exact Or.inl ⟨rfl, rfl⟩
+  · by_cases h2 : ch = PinChannel.pitchOffset
+    · subst h2
+      rw [resolve_default_pitchOffset] at h
+      cases h
+      exact Or.inr (Or.inl ⟨rfl, rfl⟩)
+    · by_cases h3 : ch = PinChannel.duration
+      · subst h3
+        rw [resolve_default_duration] at h
+        cases h
+        exact Or.inr (Or.inr ⟨rfl, rfl⟩)
+      · have hf : defaultCurveChannels.filter (fun sp => sp.id == ch) = [] := by
+          simp [defaultCurveChannels, Instances.PitchCurve.pitchSpec,
+            Instances.PitchCurve.pitchOffsetSpec, Instances.DurationCurve.durationSpec,
+            Instances.PitchCurve.pitchChannel, Instances.PitchCurve.pitchOffsetChannel,
+            Instances.DurationCurve.durationChannel, PinChannel.pitch, PinChannel.pitchOffset,
+            PinChannel.duration, beq_iff_eq]
+          exact ⟨Ne.symm h1, Ne.symm h2, Ne.symm h3⟩
+        unfold Generic.CurveChannel.resolve at h
+        rw [hf] at h
+        cases h
+
+private theorem describe_builtin_eq (desc : Descriptor)
+    (h : desc = scorePitchDescriptor ∨ desc = pitchOffsetDescriptor ∨
+      desc = phonemeDurationDescriptor ∨ desc = pitchCurveDescriptor ∨
+      desc = modelOutputDescriptor) :
+    describe desc.payloadSchema = some desc := by
+  rcases h with rfl | rfl | rfl | rfl | rfl <;> decide
+
 -- ============================================================
 -- 1. Channel/Payload 分派隔离
 -- ============================================================
 
 theorem describePayload_matches_describe (ch : PinChannel) (payload : PinPayload)
     (desc : Descriptor) (h : describePayload ch payload = .ok desc) :
-    desc = describe payload.schema := by
-  cases ch <;> cases payload
-  case pitch.modelOutputV1 outCh outPayload feature =>
-    cases outCh <;> cases outPayload <;>
-      (simp [describePayload, PinPayload.schema] at h; try (subst h; rfl))
-  case duration.modelOutputV1 outCh outPayload feature =>
-    cases outCh <;> cases outPayload <;> cases feature <;>
-      (simp [describePayload, PinPayload.schema] at h; try (subst h; rfl))
-  all_goals
-    simp [describePayload, PinPayload.schema] at h
-    try (subst h; rfl)
+    describe payload.schema = some desc := by
+  unfold describePayload Generic.CurveChannel.describePayload at h
+  cases hres : Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels ch with
+  | error e => simp [hres, Except.bind] at h
+  | ok s =>
+      simp only [hres, Except.bind] at h
+      rcases resolve_default_ok hres with ⟨hch, hs⟩ | ⟨hch, hs⟩ | ⟨hch, hs⟩ <;> subst hs
+      · cases payload with
+        | scorePitchV2 v =>
+            have hd : scorePitchDescriptor = desc := by
+              simpa [Instances.PitchCurve.pitchSpec] using h
+            subst hd
+            exact describe_builtin_eq _ (Or.inl rfl)
+        | pitchOffsetV2 v =>
+            simp [Instances.PitchCurve.pitchSpec] at h
+        | pitchCurveV2 points =>
+            have hd : pitchCurveDescriptor = desc := by
+              simpa [Instances.PitchCurve.pitchSpec] using h
+            subst hd
+            exact describe_builtin_eq _ (Or.inr (Or.inr (Or.inr (Or.inl rfl))))
+        | phonemeDurationV2 values =>
+            simp [Instances.PitchCurve.pitchSpec] at h
+        | modelOutputV1 outCh outPayload feature =>
+            by_cases hout : outCh = "pitch"
+            · subst hout
+              cases outPayload <;> cases feature <;>
+                simp [Instances.PitchCurve.pitchSpec] at h ⊢
+              all_goals rw [← h]; exact describe_builtin_eq modelOutputDescriptor (by decide)
+            · simp [Instances.PitchCurve.pitchSpec, hout] at h
+      · cases payload with
+        | pitchOffsetV2 v =>
+            have hd : pitchOffsetDescriptor = desc := by
+              simpa [Instances.PitchCurve.pitchOffsetSpec] using h
+            subst hd
+            exact describe_builtin_eq _ (Or.inr (Or.inl rfl))
+        | _ => simp [Instances.PitchCurve.pitchOffsetSpec] at h
+      · cases payload with
+        | phonemeDurationV2 values =>
+            have hd : phonemeDurationDescriptor = desc := by
+              simpa [Instances.DurationCurve.durationSpec] using h
+            subst hd
+            exact describe_builtin_eq _ (Or.inr (Or.inr (Or.inl rfl)))
+        | modelOutputV1 outCh outPayload feature =>
+            by_cases hout : outCh = "duration"
+            · subst hout
+              cases outPayload <;> cases feature <;>
+                simp [Instances.DurationCurve.durationSpec] at h ⊢
+              all_goals rw [← h]; exact describe_builtin_eq modelOutputDescriptor (by decide)
+            · simp [Instances.DurationCurve.durationSpec, hout] at h
+        | _ => simp [Instances.DurationCurve.durationSpec] at h
 
 theorem describePayload_pitch_rejects_duration (payload : PinPayload)
     (hdur : payload.schema = .phonemeDurationV2) :
     ∃ err, describePayload .pitch payload = .error err := by
-  cases payload <;> simp [PinPayload.schema] at hdur
-  · exact ⟨_, rfl⟩
+  cases payload <;>
+    first | exact ⟨_, rfl⟩ | (simp only [PinPayload.schema] at hdur; exact absurd hdur (by decide))
 
 theorem describePayload_duration_rejects_pitch (payload : PinPayload)
     (hpitch :
       payload.schema = .scorePitchV2 ∨ payload.schema = .pitchCurveV2) :
     ∃ err, describePayload .duration payload = .error err := by
-  cases payload <;> simp [PinPayload.schema] at hpitch
-  all_goals exact ⟨_, rfl⟩
+  cases payload <;>
+    first | exact ⟨_, rfl⟩ | (simp only [PinPayload.schema] at hpitch; exact absurd hpitch (by decide))
 
 theorem describePayload_rejects_cross_channel_modelOutput
     (outPayload : Output.OutputPayload) :
@@ -71,7 +176,8 @@ theorem correspondence_requires_phonologyDigest_when_voicebank_present
     (desc : Descriptor) (hco : desc.baseSchema = .phonemeCorrespondenceV1) :
     deriveBase trackId notes (some vb) none noteId desc =
       .error (.missingPhonologyDigest trackId) := by
-  simp [deriveBase, hco, ensurePhonologyDigest]
+  simp [deriveBase, deriveBaseWith, defaultBaseProviders, lookupAssoc, hco,
+    ensurePhonologyDigest, BaseSchema.scoreRegionV1, BaseSchema.phonemeCorrespondenceV1]
 
 theorem score_base_ignores_missing_phonologyDigest
     (trackId : TrackId) (notes : List PinNote) (vb : String) (noteId : ElemId)
@@ -79,13 +185,16 @@ theorem score_base_ignores_missing_phonologyDigest
     (desc : Descriptor) (hscore : desc.baseSchema = .scoreRegionV1) :
     deriveBase trackId notes (some vb) none noteId desc =
       .ok (.scoreRegionV1 (deriveScoreRegionV1 trackId note)) := by
-  simp [deriveBase, hscore, hfound]
+  simp [deriveBase, deriveBaseWith, defaultBaseProviders, lookupAssoc, hscore, hfound,
+    BaseSchema.scoreRegionV1, BaseSchema.phonemeCorrespondenceV1]
 
 theorem deriveBase_rejects_modelOutput
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String) (noteId : ElemId) :
-    deriveBase trackId notes vb ph noteId (describe .modelOutputV1) =
+    deriveBase trackId notes vb ph noteId modelOutputDescriptor =
       .error .outputExtractionRequired := by
-  rfl
+  simp [deriveBase, deriveBaseWith, defaultBaseProviders, lookupAssoc,
+    modelOutputDescriptor, BaseSchema.scoreRegionV1, BaseSchema.phonemeCorrespondenceV1,
+    BaseSchema.modelOutputBaseV1]
 
 theorem mountBase_rejects_schema_mismatch
     (trackId : TrackId) (notes : List PinNote) (vb ph : Option String) (noteId : ElemId)
@@ -110,13 +219,26 @@ private theorem checkPitchOffsets_ok_iff (noteId : ElemId) (span : Int) (offsets
       · simp [h, ih]
       · simp [h]
 
+private theorem expressible_eq_find_bind {Ph : Type} (notes : List PinNote)
+    (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload) :
+    expressible notes np noteId payload =
+      (Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels payload).bind
+        (fun sp => sp.expressible
+          { notes := notes, phonemeLength := fun id => Option.map List.length (np id) }
+          noteId payload) := rfl
+
 theorem expressible_scorePitchV2_iff {Ph : Type} (notes : List PinNote)
     (np : NotePhonemes Ph) (noteId : ElemId) (values : List (Int × Pitch)) :
     expressible notes np noteId (.scorePitchV2 values) = .ok () ↔
       ∃ note, findNote notes noteId = some note ∧
         ∀ offset ∈ values.map Prod.fst,
           0 ≤ offset ∧ offset < (note.endTick : Int) - (note.startTick : Int) := by
-  unfold expressible
+  rw [expressible_eq_find_bind, findForPayload_scorePitchV2]
+  simp only [Except.bind]
+  change (match findNote notes noteId with
+    | none => Except.error (LifecycleError.unknownNote noteId)
+    | some note => checkPitchOffsets noteId ((note.endTick : Int) - (note.startTick : Int))
+        (values.map Prod.fst)) = .ok () ↔ _
   cases hfind : findNote notes noteId with
   | none => simp
   | some note =>
@@ -135,7 +257,18 @@ theorem expressible_pitchCurveV2_ignores_handles {Ph : Type} (notes : List PinNo
         (.pitchCurveV2 (points.map fun pt =>
           { pt with handleLeft := leftFn pt, handleRight := rightFn pt })) =
       expressible notes np noteId (.pitchCurveV2 points) := by
-  unfold expressible
+  rw [expressible_eq_find_bind, expressible_eq_find_bind,
+    findForPayload_pitchCurveV2, findForPayload_pitchCurveV2]
+  simp only [Except.bind]
+  change (match findNote notes noteId with
+    | none => Except.error (LifecycleError.unknownNote noteId)
+    | some note => checkPitchOffsets noteId ((note.endTick : Int) - (note.startTick : Int))
+        ((points.map fun pt =>
+          { pt with handleLeft := leftFn pt, handleRight := rightFn pt }).map CurvePointV2.offsetTick)) =
+    (match findNote notes noteId with
+     | none => Except.error (LifecycleError.unknownNote noteId)
+     | some note => checkPitchOffsets noteId ((note.endTick : Int) - (note.startTick : Int))
+         (points.map CurvePointV2.offsetTick))
   cases findNote notes noteId with
   | none => rfl
   | some note =>
@@ -159,7 +292,7 @@ private theorem checkDurationV2Values_ok_implies {Ph : Type} (noteId : ElemId)
   induction values with
   | nil => intro v hv; cases hv
   | cons v rest ih =>
-      simp only [checkDurationV2Values] at hok
+      simp only [checkDurationV2Values, checkDurationV2Length] at hok
       by_cases hdur : v.durationTick ≤ 0
       · simp [hdur] at hok
       · by_cases href : v.segment.unit ≠ membership.headId ∨ v.segment.member ≠ membership.memberIndex
@@ -193,15 +326,21 @@ theorem expressible_durationV2_checks_unit_member_and_bounds {Ph : Type}
         v.segment.unit = membership.headId ∧
         v.segment.member = membership.memberIndex ∧
         v.segment.index < seq.length := by
-  unfold expressible at hok
+  rw [expressible_eq_find_bind, findForPayload_phonemeDurationV2] at hok
+  simp only [Except.bind] at hok
+  change (match findMembership (membershipsOf notes) noteId with
+    | none => Except.error (LifecycleError.unknownNote noteId)
+    | some membership =>
+        match Option.map List.length (np noteId) with
+        | none => Except.error (LifecycleError.unknownNote noteId)
+        | some seqLen => checkDurationV2Length noteId membership seqLen values) = .ok () at hok
   cases hmem : findMembership (membershipsOf notes) noteId with
-  | none => simp [hmem] at hok
+  | none => rw [hmem] at hok; cases hok
   | some membership =>
-      rw [hmem] at hok
       cases hnp : np noteId with
-      | none => simp [hnp] at hok
+      | none => rw [hmem, hnp] at hok; cases hok
       | some seq =>
-          rw [hnp] at hok
+          rw [hmem, hnp] at hok
           exact ⟨membership, seq, rfl, rfl,
             checkDurationV2Values_ok_implies noteId membership seq values hok⟩
 
@@ -215,17 +354,128 @@ theorem expressible_durationV2_rejects_mismatch {Ph : Type}
     expressible notes np noteId (.phonemeDurationV2 [v]) =
       .error (.segmentRefMismatch noteId v.segment) := by
   have hle : ¬ (v.durationTick ≤ 0) := by omega
-  simp [expressible, hmem, hnp, checkDurationV2Values, hle, hmis]
+  rw [expressible_eq_find_bind, findForPayload_phonemeDurationV2]
+  simp only [Except.bind]
+  simp [Instances.DurationCurve.durationSpec, hmem, hnp, hle, hmis, checkDurationV2Length]
 
 -- ============================================================
 -- 4. 重定向（`expressibleOrRedirect`）
 -- ============================================================
 
+private theorem expressibleOfFind_eq {Ph : Type} (notes : List PinNote)
+    (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload) (sp : SvsCurveSpec)
+    (hfind : Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels payload =
+      .ok sp) :
+    expressible notes np noteId payload =
+      sp.expressible { notes := notes, phonemeLength := fun id => Option.map List.length (np id) }
+        noteId payload := by
+  rw [expressible_eq_find_bind, hfind]
+  rfl
+
+private theorem eor_eq_check_of_redirect_none {Ph : Type} (notes : List PinNote)
+    (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload) (sp : SvsCurveSpec)
+    (hfind : Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels payload =
+      .ok sp)
+    (hred : ∀ ctx, sp.redirect ctx noteId payload = none) :
+    expressibleOrRedirect notes np noteId payload =
+      Generic.PinBinding.checkOrRedirect (expressible notes np noteId)
+        (redirectPayload notes noteId) payload := by
+  have hexp := expressibleOfFind_eq notes np noteId payload sp hfind
+  have hredp : redirectPayload notes noteId payload = none := by
+    simp [redirectPayload, hfind, hred]
+  conv =>
+    lhs
+    simp only [expressibleOrRedirect, Generic.CurveChannel.expressibleOrRedirect, hfind, Except.bind]
+  conv =>
+    rhs
+    simp only [Generic.PinBinding.checkOrRedirect]
+    rw [hexp, hredp]
+  simp only [hred]
+  cases hexp_e : sp.expressible
+      { notes := notes, phonemeLength := fun id => Option.map List.length (np id) } noteId payload <;>
+    rfl
+
+private theorem expressibleOrRedirect_eq_checkOrRedirect {Ph : Type} (notes : List PinNote)
+    (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload) :
+    expressibleOrRedirect notes np noteId payload =
+      Generic.PinBinding.checkOrRedirect (expressible notes np noteId)
+        (redirectPayload notes noteId) payload := by
+  cases payload with
+  | scorePitchV2 v =>
+      exact eor_eq_check_of_redirect_none notes np noteId _ _
+        (findForPayload_scorePitchV2 v) (fun _ => rfl)
+  | pitchOffsetV2 v =>
+      exact eor_eq_check_of_redirect_none notes np noteId _ _
+        (findForPayload_pitchOffsetV2 v) (fun _ => rfl)
+  | pitchCurveV2 points =>
+      exact eor_eq_check_of_redirect_none notes np noteId _ _
+        (findForPayload_pitchCurveV2 points) (fun _ => rfl)
+  | modelOutputV1 outCh outPayload feature =>
+      by_cases hc1 : outCh = "pitch"
+      · subst hc1
+        exact eor_eq_check_of_redirect_none notes np noteId _ _ rfl (fun _ => rfl)
+      · by_cases hc2 : outCh = "duration"
+        · subst hc2
+          exact eor_eq_check_of_redirect_none notes np noteId _ _ rfl (fun _ => rfl)
+        · have hf : Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+              (.modelOutputV1 outCh outPayload feature) = .error .unsupportedPayload := by
+            simp [Generic.CurveChannel.findForPayload, defaultCurveChannels, curveRegistryError,
+              Instances.PitchCurve.pitchSpec, Instances.PitchCurve.pitchOffsetSpec,
+              Instances.DurationCurve.durationSpec, Instances.PitchCurve.pitchChannel,
+              Instances.PitchCurve.pitchOffsetChannel, Instances.DurationCurve.durationChannel,
+              PinChannel.pitch, PinChannel.pitchOffset, PinChannel.duration,
+              Output.OutputChannel.pitch, Output.OutputChannel.duration, beq_iff_eq,
+              hc1, hc2]
+          simp [expressibleOrRedirect, Generic.CurveChannel.expressibleOrRedirect,
+            Generic.PinBinding.checkOrRedirect, expressible_eq_find_bind, redirectPayload,
+            hf, Except.bind]
+  | phonemeDurationV2 values =>
+      have hfind := findForPayload_phonemeDurationV2 values
+      have hexp := expressibleOfFind_eq notes np noteId (.phonemeDurationV2 values) _ hfind
+      have hredp : redirectPayload notes noteId (.phonemeDurationV2 values) =
+          Instances.DurationCurve.durationSpec.redirect
+            { notes := notes, phonemeLength := fun id => Option.map List.length (np id) }
+            noteId (.phonemeDurationV2 values) := by
+        simp [redirectPayload, hfind, Instances.DurationCurve.durationSpec]
+      conv =>
+        lhs
+        simp only [expressibleOrRedirect, Generic.CurveChannel.expressibleOrRedirect, hfind,
+          Except.bind]
+      conv =>
+        rhs
+        simp only [Generic.PinBinding.checkOrRedirect]
+        rw [hexp, hredp]
+      have hexp_any : ∀ vs, expressible notes np noteId (.phonemeDurationV2 vs) =
+          Instances.DurationCurve.durationSpec.expressible
+            { notes := notes, phonemeLength := fun id => Option.map List.length (np id) }
+            noteId (.phonemeDurationV2 vs) :=
+        fun vs => expressibleOfFind_eq notes np noteId _ _ (findForPayload_phonemeDurationV2 vs)
+      have hReq : Instances.DurationCurve.durationSpec.redirect
+          { notes := notes, phonemeLength := fun id => Option.map List.length (np id) }
+          noteId (.phonemeDurationV2 values) =
+          (match findMembership (membershipsOf notes) noteId with
+           | none => none
+           | some m =>
+               if values.all (fun v => decide (0 < v.durationTick)) then
+                 some (.phonemeDurationV2
+                   (values.map fun v => { v with segment := segmentOf m v.segment.index }))
+               else none) := rfl
+      rw [hReq]
+      cases hmem : findMembership (membershipsOf notes) noteId with
+      | none => rfl
+      | some m =>
+          by_cases hall : (values.all fun v => decide (0 < v.durationTick)) = true
+          · simp only [hall, ↓reduceIte, hexp_any]
+            rfl
+          · simp [hall]
+            rfl
+
 theorem expressibleOrRedirect_preserves_expressible {Ph : Type}
     (notes : List PinNote) (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload)
     (hok : expressible notes np noteId payload = .ok ()) :
     expressibleOrRedirect notes np noteId payload = .ok (payload, false) := by
-  simp [expressibleOrRedirect, Generic.PinBinding.checkOrRedirect, hok]
+  rw [expressibleOrRedirect_eq_checkOrRedirect]
+  simp [Generic.PinBinding.checkOrRedirect, hok]
 
 theorem expressibleOrRedirect_non_durationV2_never_redirects {Ph : Type}
     (notes : List PinNote) (np : NotePhonemes Ph) (noteId : ElemId) (payload : PinPayload)
@@ -233,7 +483,8 @@ theorem expressibleOrRedirect_non_durationV2_never_redirects {Ph : Type}
     (eff : PinPayload) (redirected : Bool)
     (hok : expressibleOrRedirect notes np noteId payload = .ok (eff, redirected)) :
     eff = payload ∧ redirected = false := by
-  unfold expressibleOrRedirect Generic.PinBinding.checkOrRedirect at hok
+  rw [expressibleOrRedirect_eq_checkOrRedirect] at hok
+  simp only [Generic.PinBinding.checkOrRedirect] at hok
   cases hexp : expressible notes np noteId payload with
   | ok _ =>
       rw [hexp] at hok
@@ -244,7 +495,34 @@ theorem expressibleOrRedirect_non_durationV2_never_redirects {Ph : Type}
       have hred : redirectPayload notes noteId payload = none := by
         cases payload with
         | phonemeDurationV2 vals => exact absurd rfl (hnot vals)
-        | _ => rfl
+        | scorePitchV2 v =>
+            simp [redirectPayload, findForPayload_scorePitchV2]
+            rfl
+        | pitchOffsetV2 v =>
+            simp [redirectPayload, findForPayload_pitchOffsetV2]
+            rfl
+        | pitchCurveV2 points =>
+            simp [redirectPayload, findForPayload_pitchCurveV2]
+            rfl
+        | modelOutputV1 outCh outPayload feature =>
+            by_cases hc1 : outCh = "pitch"
+            · subst hc1
+              simp [redirectPayload]
+              rfl
+            · by_cases hc2 : outCh = "duration"
+              · subst hc2
+                simp [redirectPayload]
+                rfl
+              · have hf : Generic.CurveChannel.findForPayload curveRegistryError defaultCurveChannels
+                    (.modelOutputV1 outCh outPayload feature) = .error .unsupportedPayload := by
+                  simp [Generic.CurveChannel.findForPayload, defaultCurveChannels, curveRegistryError,
+                    Instances.PitchCurve.pitchSpec, Instances.PitchCurve.pitchOffsetSpec,
+                    Instances.DurationCurve.durationSpec, Instances.PitchCurve.pitchChannel,
+                    Instances.PitchCurve.pitchOffsetChannel, Instances.DurationCurve.durationChannel,
+                    PinChannel.pitch, PinChannel.pitchOffset, PinChannel.duration,
+                    Output.OutputChannel.pitch, Output.OutputChannel.duration, beq_iff_eq,
+                    hc1, hc2]
+                simp [redirectPayload, hf]
       rw [hred] at hok
       cases hok
 
@@ -255,7 +533,8 @@ theorem expressibleOrRedirect_preserves_original_error_when_recheck_fails {Ph : 
     (hrecheck : ∀ rewritten, redirectPayload notes noteId payload = some rewritten →
       expressible notes np noteId rewritten = .error reason2) :
     expressibleOrRedirect notes np noteId payload = .error reason := by
-  unfold expressibleOrRedirect Generic.PinBinding.checkOrRedirect
+  rw [expressibleOrRedirect_eq_checkOrRedirect]
+  simp only [Generic.PinBinding.checkOrRedirect]
   rw [hfail]
   cases hred : redirectPayload notes noteId payload with
   | none => rfl
@@ -282,7 +561,7 @@ private theorem checkDurationV2Values_of_forall {Ph : Type} (noteId : ElemId)
         · exact h1 hv.2.1
         · exact h2 hv.2.2.1
       have hidx : v.segment.index < seq.length := hv.2.2.2
-      simp only [checkDurationV2Values, hdur, ↓reduceIte, href, hidx]
+      simp only [checkDurationV2Values, checkDurationV2Length, hdur, ↓reduceIte, href, hidx]
       exact ih (fun w hw => hall w (List.mem_cons_of_mem _ hw))
 
 theorem expressibleOrRedirect_durationV2_redirects_drifted_unit {Ph : Type}
@@ -296,32 +575,45 @@ theorem expressibleOrRedirect_durationV2_redirects_drifted_unit {Ph : Type}
     expressibleOrRedirect notes np noteId (.phonemeDurationV2 values) =
       .ok (.phonemeDurationV2
         (values.map fun v => { v with segment := segmentOf membership v.segment.index }), true) := by
-  have hallPos : (values.all fun v => decide (0 < v.durationTick)) = true := by
-    rw [List.all_eq_true]
-    intro v hv
-    exact decide_eq_true (hvalid v hv).1
   have hred :
       redirectPayload notes noteId (.phonemeDurationV2 values) =
         some (.phonemeDurationV2
           (values.map fun v => { v with segment := segmentOf membership v.segment.index })) := by
-    simp [redirectPayload, hmem, hallPos]
+    simp [redirectPayload, findForPayload_phonemeDurationV2,
+      Instances.DurationCurve.durationSpec, hmem]
+    exact fun x hx => (hvalid x hx).1
   have hrecheck :
       expressible notes np noteId
           (.phonemeDurationV2
             (values.map fun v => { v with segment := segmentOf membership v.segment.index })) =
         .ok () := by
-    simp only [expressible, hmem, hnp]
+    rw [expressible_eq_find_bind, findForPayload_phonemeDurationV2]
+    simp only [Except.bind]
+    simp only [Instances.DurationCurve.durationSpec]
+    simp only [hmem, hnp]
     apply checkDurationV2Values_of_forall
     intro w hw
     rw [List.mem_map] at hw
     rcases hw with ⟨v, hv, rfl⟩
     have hv' := hvalid v hv
     exact ⟨hv'.1, rfl, rfl, hv'.2⟩
-  simp [expressibleOrRedirect, Generic.PinBinding.checkOrRedirect, hdrift, hred, hrecheck]
+  rw [expressibleOrRedirect_eq_checkOrRedirect]
+  simp [Generic.PinBinding.checkOrRedirect, hdrift, hred, hrecheck]
 
 -- ============================================================
 -- 5. Lowering
 -- ============================================================
+
+private theorem putChannelPin_eq_of_spec (acc : LoweredPins) (ch : String) (noteId : ElemId)
+    (value : LoweredPayload) (sp : SvsCurveSpec)
+    (hres : Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels ch = .ok sp)
+    (hmerge : sp.mergeBucket = putCurveBucket ch) :
+    putChannelPin acc ch noteId value =
+      (match putCurveBucket ch (Generic.CurveChannel.lookupBucket acc.buckets ch) noteId value with
+       | .ok updated => .ok { buckets := LoweredPins.sortBuckets (Generic.CurveChannel.assocPut acc.buckets ch updated) }
+       | .error e => .error e) := by
+  simp only [putChannelPin, Generic.CurveChannel.putChannelPin, hres, Except.bind, hmerge]
+  cases putCurveBucket ch (Generic.CurveChannel.lookupBucket acc.buckets ch) noteId value <;> rfl
 
 theorem lowerOne_scorePitchV2_preserves_length_no_clamping
     (notes : List PinNote) (memberships : List Membership)
@@ -332,11 +624,12 @@ theorem lowerOne_scorePitchV2_preserves_length_no_clamping
         { patchId := patchId
           channel := .pitch
           noteId := noteId
-          descriptor := describe .scorePitchV2
+          descriptor := scorePitchDescriptor
           baseDigest := baseDigest
           payload := .scorePitchV2 values } =
       .ok (.pitchPoints (lowerPitchV2 note.startTick values)) := by
-  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hfound]
+  simp [lowerOne, PinPayload.schema, scorePitchDescriptor, resolve_default_pitch,
+    Instances.PitchCurve.pitchSpec, Instances.PitchCurve.pitchChannel, hfound]
 
 theorem lowerOne_pitchCurveV2_shifts_offsets_keeps_handles
     (notes : List PinNote) (memberships : List Membership)
@@ -347,7 +640,7 @@ theorem lowerOne_pitchCurveV2_shifts_offsets_keeps_handles
         { patchId := patchId
           channel := .pitch
           noteId := noteId
-          descriptor := describe .pitchCurveV2
+          descriptor := pitchCurveDescriptor
           baseDigest := baseDigest
           payload := .pitchCurveV2 points } =
       .ok (.pitchCurve (points.map fun pt =>
@@ -355,20 +648,21 @@ theorem lowerOne_pitchCurveV2_shifts_offsets_keeps_handles
           value := pt.value
           handleLeft := pt.handleLeft
           handleRight := pt.handleRight })) := by
-  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hfound]
+  simp [lowerOne, PinPayload.schema, pitchCurveDescriptor, resolve_default_pitch,
+    Instances.PitchCurve.pitchSpec, Instances.PitchCurve.pitchChannel, hfound]
 
 theorem lowerOne_durationV2_rejects_segment_mismatch
-    (notes : List PinNote) (memberships : List Membership)
+    (notes : List PinNote) (_memberships : List Membership)
     (patchId baseDigest : String) (noteId : ElemId) (membership : Membership)
     (v : SegmentDuration)
-    (hmem : findMembership memberships noteId = some membership)
+    (hmem : findMembership (membershipsOf notes) noteId = some membership)
     (hdur : 0 < v.durationTick)
     (hmis : v.segment.unit ≠ membership.headId ∨ v.segment.member ≠ membership.memberIndex) :
-    lowerOne notes memberships
+    lowerOne notes _memberships
         { patchId := patchId
           channel := .duration
           noteId := noteId
-          descriptor := describe .phonemeDurationV2
+          descriptor := phonemeDurationDescriptor
           baseDigest := baseDigest
           payload := .phonemeDurationV2 [v] } =
       .error (.segmentRefMismatch noteId v.segment) := by
@@ -377,7 +671,9 @@ theorem lowerOne_durationV2_rejects_segment_mismatch
     rcases hmis with h1 | h2
     · simp [beq_false_of_ne h1]
     · simp [beq_false_of_ne h2]
-  simp [lowerOne, lowerIntent, PinPayload.schema, describe, hmem, lowerDurationV2Values, hle, hmatch]
+  simp [lowerOne, PinPayload.schema, phonemeDurationDescriptor, resolve_default_duration,
+    Instances.DurationCurve.durationSpec, Instances.DurationCurve.durationChannel, hmem,
+    lowerDurationV2Values, hle, hmatch]
 
 theorem lower_later_write_wins_non_output
     (notes : List PinNote) (pin1 pin2 : ResolvedPin) (l1 l2 : LoweredPayload)
@@ -386,8 +682,22 @@ theorem lower_later_write_wins_non_output
     (h1 : lowerOne notes (membershipsOf notes) pin1 = .ok l1)
     (h2 : lowerOne notes (membershipsOf notes) pin2 = .ok l2)
     (hno1 : l1.isModelOutput = false) (hno2 : l2.isModelOutput = false) :
-    lower [pin1, pin2] notes = .ok { pitch := [(pin1.noteId, l2)], duration := [] } := by
-  simp [lower, lowerAux, h1, h2, hch, hch2, hsame, putChannelPin, lookupAssoc, putAssoc, hno1, hno2]
+    lower [pin1, pin2] notes =
+      .ok { buckets := [(PinChannel.pitch, [(pin1.noteId, l2)])] } := by
+  have hp1 : putChannelPin {} pin1.channel pin1.noteId l1 =
+      .ok { buckets := [(PinChannel.pitch, [(pin1.noteId, l1)])] } := by
+    rw [hch, putChannelPin_eq_of_spec _ _ _ _ Instances.PitchCurve.pitchSpec
+      resolve_default_pitch rfl]
+    simp [Generic.CurveChannel.lookupBucket, Generic.CurveChannel.assocLookup,
+      Generic.CurveChannel.assocPut, putCurveBucket, PinChannel.pitch]
+  have hp2 : putChannelPin
+      { buckets := [(PinChannel.pitch, [(pin1.noteId, l1)])] } pin2.channel pin2.noteId l2 =
+      .ok { buckets := [(PinChannel.pitch, [(pin1.noteId, l2)])] } := by
+    rw [hch2, putChannelPin_eq_of_spec _ _ _ _ Instances.PitchCurve.pitchSpec
+      resolve_default_pitch rfl]
+    simp [Generic.CurveChannel.lookupBucket, Generic.CurveChannel.assocLookup,
+      Generic.CurveChannel.assocPut, putCurveBucket, PinChannel.pitch, hsame, hno1, hno2]
+  simp only [lower, lowerAux, h1, h2, hp1, hp2]
 
 theorem lower_rejects_ambiguous_output_pins
     (notes : List PinNote) (pin1 pin2 : ResolvedPin) (l1 l2 : LoweredPayload)
@@ -400,8 +710,45 @@ theorem lower_rejects_ambiguous_output_pins
     rcases hout with h1t | h2t
     · simp [h1t]
     · simp [h2t]
-  cases hc : pin1.channel <;> rw [hc] at hch <;>
-    simp [lower, lowerAux, h1, h2, hc, ← hch, hsame, putChannelPin, lookupAssoc, putAssoc, hor]
+  have hknown : pin1.channel = PinChannel.pitch ∨ pin1.channel = PinChannel.pitchOffset ∨
+      pin1.channel = PinChannel.duration := by
+    unfold lowerOne at h1
+    split at h1
+    · contradiction
+    · cases hres : Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels
+          pin1.channel with
+      | error e => simp [hres] at h1
+      | ok sp =>
+          rcases resolve_default_ok hres with ⟨hc, _⟩ | ⟨hc, _⟩ | ⟨hc, _⟩ <;> simp [hc]
+  have hknown2 : pin2.channel = PinChannel.pitch ∨ pin2.channel = PinChannel.pitchOffset ∨
+      pin2.channel = PinChannel.duration := by
+    rw [← hch]
+    exact hknown
+  have run_case : ∀ (c : PinChannel) (sp : SvsCurveSpec),
+      pin1.channel = c → pin2.channel = c →
+      Generic.CurveChannel.resolve curveRegistryError defaultCurveChannels c = .ok sp →
+      sp.mergeBucket = putCurveBucket c →
+      lower [pin1, pin2] notes = .error (.ambiguousOutputPins pin2.channel pin2.noteId) := by
+    intro c sp hc1 hc2 hres hmerge
+    have hp1 : putChannelPin {} pin1.channel pin1.noteId l1 =
+        .ok { buckets := [(c, [(pin1.noteId, l1)])] } := by
+      rw [hc1, putChannelPin_eq_of_spec _ _ _ _ sp hres hmerge]
+      simp [Generic.CurveChannel.lookupBucket, Generic.CurveChannel.assocLookup,
+        Generic.CurveChannel.assocPut, putCurveBucket]
+    have hp2 : putChannelPin
+        { buckets := [(c, [(pin1.noteId, l1)])] } pin2.channel pin2.noteId l2 =
+        .error (.ambiguousOutputPins c pin2.noteId) := by
+      rw [hc2, putChannelPin_eq_of_spec _ _ _ _ sp hres hmerge]
+      simp [Generic.CurveChannel.lookupBucket, Generic.CurveChannel.assocLookup,
+        putCurveBucket, hsame, hor]
+    rw [hc2]
+    simp only [lower, lowerAux, h1, h2, hp1, hp2]
+  rcases hknown with hc | hc | hc
+  · exact run_case _ Instances.PitchCurve.pitchSpec hc (hch.symm.trans hc) resolve_default_pitch rfl
+  · exact run_case _ Instances.PitchCurve.pitchOffsetSpec hc (hch.symm.trans hc)
+      resolve_default_pitchOffset rfl
+  · exact run_case _ Instances.DurationCurve.durationSpec hc (hch.symm.trans hc)
+      resolve_default_duration rfl
 
 
 -- ============================================================
@@ -653,7 +1000,8 @@ theorem tempo_reprojects_tick {Ph : Type} (notes : List PinNote) (probe : NotePh
     (mapped : Warp.evalAt warp ((note.startTick : Coord) + offset) = some frame) :
     projectIntent warp notes probe startOf note.id (.scorePitchV2 [(offset, value)]) =
       .ok [.point .pitch frame (.absolute value)] := by
-  simp [projectIntent, valid, found, mapped, Except.mapError, bind, Except.bind, pure, Except.pure,
-    List.mapM, List.mapM.loop]
+  simp [projectIntent, valid, findForPayload_scorePitchV2, Instances.PitchCurve.pitchSpec,
+    Instances.PitchCurve.pitchChannel, found, frameAtWarp, mapped, Except.mapError, bind, Except.bind,
+    pure, Except.pure, List.mapM, List.mapM.loop]
 
 end NeumeCore.PinLifecycle

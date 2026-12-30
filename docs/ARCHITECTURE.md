@@ -130,7 +130,7 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | `XLaws.lean` | 定理与证明 | 想知道"这条规则为什么不能删"的人 |
 | `XChecks.lean` | 具体输入/输出的可执行算例 | 移植者（**最好的测试用例来源**） |
 
-`Main.lean` 汇总所有 `run` 入口，一次跑完 **695 项**检查（其中 61 项为公共架构与内容缓存场景）。
+`Main.lean` 汇总所有 `run` 入口，一次跑完 **721 项**检查（其中 Generic 套件 61 项为公共架构与内容缓存场景，CurveChannel 套件 26 项为曲线/模型阶段扩展性场景）。
 
 ### Pin 的判定和重放边界
 
@@ -142,6 +142,15 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 
 `projectIntent` 从原始 tick 投影，不从上次渲染的帧反推 tick。`SlotPatch.toOutputPin` 恢复原锚和摘要，不继承临时 Warp。允许输出帧窗等距平移不等于允许重采样；容差接受也不是重挂。
 
+### 曲线通道与模型阶段的可扩展边界
+
+`PinChannel`、`OutputChannel`、`PayloadSchema`、`BaseSchema`、`Carrier` 都是字符串标签（`String` 别名），不是闭合枚举：
+
+- **公共曲线与分派**：`Generic/Curve.lean` 提供任意键值类型的 `Curve Key Value`、容差/合并与键校验；`Generic/CurveChannel.lean` 提供按字符串 `id` 解析的 `Spec` 注册表和按通道分桶的 `BucketMap`（`putChannelPin` 不写其他通道的桶，定理见 `CurveChannelLaws`）。引擎不识别任何具体通道名。
+- **实例即记录值**：`Instances/PitchCurve.lean` 提供 `pitchSpec`（绝对音高 `Pitch`）与 `pitchOffsetSpec`（偏移 `Coord`），`Instances/DurationCurve.lean` 提供 `durationSpec`（以 `SegmentRef` 为键）。`PinLifecycle` 的 `defaultCurveChannels` 只是把这三个 `SvsCurveSpec` 放进列表；各入口的 `channels` 参数可以换成自定义注册表。
+- **统一标量曲线信封**：`Generic.TaggedCurve Key Value` 把通道字符串和曲线放在同一个载荷类型里，`Instances/ScalarCurve.lean` 的 `mkSpec channel minVal maxVal` 一次生成完整实例（内置 `energy`、`breath`、`vibrato` 示例）。注册多个标量曲线实例不需要扩展任何 payload 枚举。
+- **模型输出阶段**：`OutputStageSpec` 承载 `projectValues`、`validate`、`applyValues`、可选特征容差与 `upstreamBlockers`。`projectWith`、`validateWith`、`applyValuesWith`、`mergeWith` 按字符串通道查表；`OutputPipeline.runModelStages` 对任意 `List ModelStage` 走 `Generic.runChain`，非首阶段失败保留上游投影并停止后续阶段。默认 `Duration → Pitch` 的 `runPipeline` 和 `defaultModelStages` 只是默认列表的两种视图，并由等价测试对齐。
+
 `readTarget → compose → prepareReplacement → transplant` 是点列和音素时长共用的移植路径。成功合并保留全部目标项，仅补入目标缺少的键；音素对应和 tick 合法性由各自入口验证。`transplant_undo` 的前提是有效历史、位于末端且窗口至少为 2。
 
 ## 想改什么，改哪里
@@ -152,9 +161,11 @@ NeumeCore 不是"一个算法库"，而是一叠**单向依赖的语义层**。�
 | 加一种编辑操作 | `Op.lean` + `Space.lean` + 对应 Laws/Checks |
 | 加一种写命令 | `Command.lean`（记得重放一致性定理） |
 | 改分窗规则 | `Windowing.lean`（会破坏既有缓存键语义） |
-| 加一种 pin schema | `Pin.lean`（descriptor）+ `PinLifecycle.lean`（分派与 lowering） |
+| 加一种曲线/Pin 通道实例 | 在 `Instances/` 写 `SvsCurveSpec`（或用 `ScalarCurve.mkSpec`）并注册进 `channels` 列表；不改 `PinLifecycle` |
+| 加一种模型输出阶段 | 在实例侧提供 `OutputStageSpec`（放进 `stages` 参数）和 `ModelStage`（放进 `runModelStages` 的阶段列表） |
+| 加一种点列移植通道 | 在 `PinTransfer` 的 `PointKind.Codec` 列表中注册 `decode`/`encode` |
 | 加一种与通道无关的锚点/条件 | `Generic/Anchor.lean` + `AnchorLaws.lean` + 检查；领域策略放 `Instances/` |
-| 加一种特征通道实例 | 只在 `Instances/` 实现捕获、容差与迁移，在 `Checks/` 注册；不要给公共 Anchor 加维度或通道特判 |
+| 加一种特征通道盲测实例 | 只在 `Instances/` 实现捕获、容差与迁移，在 `Checks/` 注册；不要给公共 Anchor 加维度或通道特判 |
 | 加一种手势 | `Gestures.lean`（必须落单条历史边） |
 | 加一种渲染任务状态 | `RuntimeSpec.lean`（纯值状态机，别塞进程） |
 

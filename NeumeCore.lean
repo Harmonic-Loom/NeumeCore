@@ -1,6 +1,15 @@
 import NeumeCore.Temporal.Coord
 import NeumeCore.Instances.ComputationExamples
 import NeumeCore.Generic.CascadeGraphLaws
+import NeumeCore.Generic.Curve
+import NeumeCore.Generic.CurveLaws
+import NeumeCore.Generic.CurveChannel
+import NeumeCore.Generic.CurveChannelLaws
+import NeumeCore.Generic.CascadeChain
+import NeumeCore.Generic.CascadeChainLaws
+import NeumeCore.Instances.PitchCurve
+import NeumeCore.Instances.DurationCurve
+import NeumeCore.Instances.ScalarCurveLaws
 import NeumeCore.Temporal.Types
 import NeumeCore.Temporal.Warp
 import NeumeCore.Temporal.Op
@@ -52,5 +61,6 @@ import NeumeCore.Generic.StageGraphLaws
 import NeumeCore.Generic.ContentCacheLaws
 import NeumeCore.Instances.BodyModelLaws
 import NeumeCore.Instances.ScoreAdapterLaws
+import NeumeCore.Instances.OutputStageChainLaws
 import NeumeCore.Editing.OperationArchiveLaws
 import NeumeCore.SVS.GenerationGraph

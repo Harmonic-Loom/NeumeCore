@@ -28,6 +28,8 @@
 2. `replace` 使用来源值；`merge` 合并不同键。同键差值在非负容差内时保留目标值，超出即冲突，默认容差为零。例如来源为 62、目标为 63，容差 1 时保留 63；显式替换才写入 62。
 3. `transplant` 提交单项。`prepareMany` 在同一快照规划多项，拒绝空选择和重复目标槽位；`transplantMany` 合成一条 `repatchPatches`，任一项失败均不提交。为保证一次撤销回到目标前态，要求历史窗口至少为 2 且游标位于末端。
 
+`PointKind` 现在就是通道字符串（`PinChannel`）的别名；`extract` / `prepare` 通过 `codecs : List PointKind.Codec` 查表解码和编码载荷，默认 `defaultCodecs` 注册绝对音高与相对偏移两个 codec。注册新 codec 并传入自定义生命周期 `channels` 后，移植点列无需改动 `PinTransfer` 引擎代码。
+
 `scorePitchV2` 和 `pitchOffsetV2` 按相对 tick 合并；绝对音高与有符号偏移的标量域不同，传输层用 `PitchValue.absolute` / `.offset` 保留这个区别，合法输入不会被转换成同一种数值。`phonemeDurationV2` 按音素下标合并，保留 tick 时长；`Probe` 必须分别读取来源快照和当前目标，两侧音素序列必须一致，不能仅凭长度猜测。按目标分组重建引用并重新签名。
 
 `trace` 和 `uses` 查询直接移植关系；`lineage` 只沿真实祖先上的来源追溯。地址表示观察节点，不一定是创建节点。`previous` 是目标前件，不表示它一定贡献了最终值。撤销不删除来源记录。

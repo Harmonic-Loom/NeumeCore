@@ -11,6 +11,7 @@ import NeumeCore.Checks.PitchChecks
 import NeumeCore.Checks.PinChecks
 import NeumeCore.Checks.PinLifecycleChecks
 import NeumeCore.Checks.PinTransferChecks
+import NeumeCore.Checks.CurveChannelChecks
 import NeumeCore.Checks.PinBindingChecks
 import NeumeCore.Checks.AnchorChecks
 import NeumeCore.Checks.GenerationGraphChecks
@@ -204,6 +205,7 @@ def main (args : List String) : IO Unit := do
   suite "Pin" NeumeCore.PinChecks.fixtures NeumeCore.PinChecks.run
   suite "PinLifecycle" NeumeCore.PinLifecycleChecks.fixtures NeumeCore.PinLifecycleChecks.run
   suite "PinTransfer" NeumeCore.PinTransferChecks.fixtures NeumeCore.PinTransferChecks.run
+  suite "CurveChannel" NeumeCore.CurveChannelChecks.fixtures NeumeCore.CurveChannelChecks.run
   suite "PinBinding" NeumeCore.PinBindingChecks.fixtures NeumeCore.PinBindingChecks.run
   suite "Anchor" NeumeCore.AnchorChecks.fixtures NeumeCore.AnchorChecks.run
   suite "GridAnchor" NeumeCore.Instances.GridAnchorChecks.fixtures
